@@ -21,10 +21,24 @@
   ];
 
   // Application State
+  const STORAGE_FAVS_KEY = "familyRecipes_favorites_v1";
+  const STORAGE_RECENT_KEY = "familyRecipes_recent_v1";
+  const STORAGE_VIEW_KEY = "familyRecipes_viewMode";
+  const STORAGE_EDITS_KEY = "familyRecipes_edits_v1";
+  const STORAGE_ADDED_KEY = "familyRecipes_added_v1";
+  const STORAGE_ROTATIONS_KEY = "familyRecipes_rotations_v1";
+  const STORAGE_GH_TOKEN_KEY = "familyRecipes_ghToken_v1";
+  const GH_REPO_OWNER = "ztcebuck";
+  const GH_REPO_NAME = "family-recipes";
+
   const state = {
     categories: [...DEFAULT_CATEGORIES],
     recipes: [],
     courseGallery: [],
+    imageRotations: {}, // cleanPath -> 0 | 90 | 180 | 270
+    isLocalServer: true,
+    viewScreen: "home", // 'home' | 'browse'
+    viewMode: localStorage.getItem(STORAGE_VIEW_KEY) === "list" ? "list" : "grid",
     activeCategoryId: "all", // 'all' | 'favorites' | 'course-gallery' | category.id
     searchQuery: "",
     kashrutFilter: "all", // 'all' | 'פרווה' | 'חלבי' | 'בשרי' | 'פסח'
@@ -37,6 +51,8 @@
     checkedIngredients: new Set(),
     activeStepIndex: null,
     currentImageIndex: 0,
+    mediaCollapsed: false,
+    mobileActivePane: "ingredients",
     imageCacheBusters: {}, // rawPath -> cacheBustedUrl
     kitchenMode: false,
     wakeLockSentinel: null,
@@ -60,9 +76,32 @@
     els.statFavCount = document.getElementById("statFavCount");
     els.statImageCount = document.getElementById("statImageCount");
 
+    els.headerFavsBtn = document.getElementById("headerFavsBtn");
     els.randomRecipeBtn = document.getElementById("randomRecipeBtn");
     els.refreshDataBtn = document.getElementById("refreshDataBtn");
+    els.cloudSyncBtn = document.getElementById("cloudSyncBtn");
+    els.cloudSyncBtnLabel = document.getElementById("cloudSyncBtnLabel");
     els.addNewRecipeBtn = document.getElementById("addNewRecipeBtn");
+
+    els.homeLandingView = document.getElementById("homeLandingView");
+    els.homeSearchInput = document.getElementById("homeSearchInput");
+    els.homeKashrutGroup = document.getElementById("homeKashrutGroup");
+    els.homeRecentlyViewedBar = document.getElementById("homeRecentlyViewedBar");
+    els.homeRecentlyViewedList = document.getElementById("homeRecentlyViewedList");
+    els.homeCategoriesGrid = document.getElementById("homeCategoriesGrid");
+    els.homeBrowseAllBtn = document.getElementById("homeBrowseAllBtn");
+    els.homeTotalRecipesNum = document.getElementById("homeTotalRecipesNum");
+
+    els.browseWorkspaceView = document.getElementById("browseWorkspaceView");
+    els.backToHomeBtn = document.getElementById("backToHomeBtn");
+
+    els.cloudSyncModal = document.getElementById("cloudSyncModal");
+    els.closeCloudSyncModalBtn = document.getElementById("closeCloudSyncModalBtn");
+    els.cloudSyncStatusBox = document.getElementById("cloudSyncStatusBox");
+    els.ghTokenInput = document.getElementById("ghTokenInput");
+    els.saveGhTokenBtn = document.getElementById("saveGhTokenBtn");
+    els.clearGhTokenBtn = document.getElementById("clearGhTokenBtn");
+    els.exportRecipesJsonBtn = document.getElementById("exportRecipesJsonBtn");
 
     els.searchInput = document.getElementById("searchInput");
     els.clearSearchBtn = document.getElementById("clearSearchBtn");
@@ -72,9 +111,14 @@
     els.sortSelect = document.getElementById("sortSelect");
 
     els.categoryNav = document.getElementById("categoryNav");
+    els.recentlyViewedBar = document.getElementById("recentlyViewedBar");
+    els.recentlyViewedList = document.getElementById("recentlyViewedList");
     els.activeCategoryTitle = document.getElementById("activeCategoryTitle");
     els.resultsCountBadge = document.getElementById("resultsCountBadge");
     els.resetFiltersBtn = document.getElementById("resetFiltersBtn");
+    els.viewGridBtn = document.getElementById("viewGridBtn");
+    els.viewListBtn = document.getElementById("viewListBtn");
+    els.scrollTopBtn = document.getElementById("scrollTopBtn");
 
     els.recipesGrid = document.getElementById("recipesGrid");
     els.courseGallerySection = document.getElementById("courseGallerySection");
@@ -88,6 +132,8 @@
     els.closeDetailModalBtn = document.getElementById("closeDetailModalBtn");
     els.toggleKitchenModeBtn = document.getElementById("toggleKitchenModeBtn");
     els.kitchenModeBtnLabel = document.getElementById("kitchenModeBtnLabel");
+    els.toggleMediaPaneBtn = document.getElementById("toggleMediaPaneBtn");
+    els.toggleMediaPaneLabel = document.getElementById("toggleMediaPaneLabel");
     els.kitchenActiveBanner = document.getElementById("kitchenActiveBanner");
     els.wakeLockStatusText = document.getElementById("wakeLockStatusText");
     els.exitKitchenModeBtn = document.getElementById("exitKitchenModeBtn");
@@ -101,7 +147,11 @@
     els.detailBadges = document.getElementById("detailBadges");
     els.detailRecipeTitle = document.getElementById("detailRecipeTitle");
     els.detailMetaRow = document.getElementById("detailMetaRow");
+    els.detailMobileTabs = document.getElementById("detailMobileTabs");
+    els.mobileMediaTabBtn = document.getElementById("mobileMediaTabBtn");
     els.detailHybridGrid = document.getElementById("detailHybridGrid");
+    els.detailIngredientsPane = document.getElementById("detailIngredientsPane");
+    els.detailStepsPane = document.getElementById("detailStepsPane");
 
     els.detailIngredientsSection = document.getElementById("detailIngredientsSection");
     els.detailIngredientsList = document.getElementById("detailIngredientsList");
@@ -191,6 +241,9 @@
    */
   function resolveAssetUrl(rawUrl) {
     if (!rawUrl) return "";
+    if (String(rawUrl).startsWith("data:") || /^https?:\/\//i.test(String(rawUrl))) {
+      return String(rawUrl);
+    }
     const cleanBase = stripQuery(rawUrl);
     const activeUrl = state.imageCacheBusters[cleanBase] || rawUrl;
     const [pathPart, queryPart] = String(activeUrl).split("?");
@@ -368,92 +421,382 @@
     return "📌";
   }
 
+  const HEBREW_NUM_WORDS = {
+    "אחד": 1, "אחת": 1,
+    "שני": 2, "שתי": 2, "שניים": 2, "שתיים": 2, "זוג": 2,
+    "שלוש": 3, "שלושה": 3,
+    "ארבע": 4, "ארבעה": 4,
+    "חמש": 5, "חמישה": 5,
+    "שש": 6, "שישה": 6,
+    "שבע": 7, "שבעה": 7,
+    "שמונה": 8,
+    "תשע": 9, "תשעה": 9,
+    "עשר": 10, "עשרה": 10,
+  };
+
+  const HEBREW_FRAC_WORDS = {
+    "חצי": 0.5,
+    "רבע": 0.25,
+    "שליש": 1 / 3,
+    "שלושת רבעי": 0.75,
+    "שלושה רבעים": 0.75,
+    "שני שלישים": 2 / 3,
+    "שני שליש": 2 / 3,
+  };
+
+  // Maps singular/construct/plural unit forms -> { sg, pl }
+  const UNIT_INFLECTIONS = {
+    'כוס': { sg: 'כוס', pl: 'כוסות' },
+    'כוסות': { sg: 'כוס', pl: 'כוסות' },
+    'כוסית': { sg: 'כוסית', pl: 'כוסיות' },
+    'כוסיות': { sg: 'כוסית', pl: 'כוסיות' },
+    'כף': { sg: 'כף', pl: 'כפות' },
+    'כפות': { sg: 'כף', pl: 'כפות' },
+    'כפית': { sg: 'כפית', pl: 'כפיות' },
+    'כפיות': { sg: 'כפית', pl: 'כפיות' },
+    'חבילה': { sg: 'חבילה', pl: 'חבילות' },
+    'חבילת': { sg: 'חבילת', pl: 'חבילות' },
+    'חבילות': { sg: 'חבילת', pl: 'חבילות' },
+    "חב'": { sg: "חב'", pl: 'חבילות' },
+    'שקית': { sg: 'שקית', pl: 'שקיות' },
+    'שקיות': { sg: 'שקית', pl: 'שקיות' },
+    'קופסה': { sg: 'קופסה', pl: 'קופסאות' },
+    'קופסת': { sg: 'קופסת', pl: 'קופסאות' },
+    'קופסאות': { sg: 'קופסת', pl: 'קופסאות' },
+    'פחית': { sg: 'פחית', pl: 'פחיות' },
+    'פחיות': { sg: 'פחית', pl: 'פחיות' },
+    'גביע': { sg: 'גביע', pl: 'גביעי' },
+    'גביעי': { sg: 'גביע', pl: 'גביעי' },
+    'מיכל': { sg: 'מיכל', pl: 'מיכלי' },
+    'מיכלי': { sg: 'מיכל', pl: 'מיכלי' },
+    'מכל': { sg: 'מכל', pl: 'מיכלי' },
+    'מכלי': { sg: 'מכל', pl: 'מיכלי' },
+    'צרור': { sg: 'צרור', pl: 'צרורות' },
+    'צרורות': { sg: 'צרור', pl: 'צרורות' },
+    'ראש': { sg: 'ראש', pl: 'ראשי' },
+    'ראשי': { sg: 'ראש', pl: 'ראשי' },
+    'שן': { sg: 'שן', pl: 'שיני' },
+    'שיני': { sg: 'שן', pl: 'שיני' },
+    'חפיסה': { sg: 'חפיסה', pl: 'חפיסות' },
+    'חפיסת': { sg: 'חפיסת', pl: 'חפיסות' },
+    'חפיסות': { sg: 'חפיסת', pl: 'חפיסות' },
+    'פרוסה': { sg: 'פרוסה', pl: 'פרוסות' },
+    'פרוסת': { sg: 'פרוסת', pl: 'פרוסות' },
+    'פרוסות': { sg: 'פרוסת', pl: 'פרוסות' },
+    'צנצנת': { sg: 'צנצנת', pl: 'צנצנות' },
+    'צנצנות': { sg: 'צנצנת', pl: 'צנצנות' },
+    'מקל': { sg: 'מקל', pl: 'מקלות' },
+    'מקלות': { sg: 'מקל', pl: 'מקלות' },
+    'נתח': { sg: 'נתח', pl: 'נתחי' },
+    'נתחי': { sg: 'נתח', pl: 'נתחי' },
+    'קובייה': { sg: 'קובייה', pl: 'קוביות' },
+    'קוביית': { sg: 'קוביית', pl: 'קוביות' },
+    'קוביות': { sg: 'קוביית', pl: 'קוביות' },
+    'קילו': { sg: 'קילו', pl: 'קילו' },
+    'ק"ג': { sg: 'ק"ג', pl: 'ק"ג' },
+    'ליטר': { sg: 'ליטר', pl: 'ליטר' },
+    'גרם': { sg: 'גרם', pl: 'גרם' },
+    "ג'": { sg: "ג'", pl: "ג'" },
+    'מ"ל': { sg: 'מ"ל', pl: 'מ"ל' },
+  };
+
+  // Countable nouns that imply "1" when standing alone at the start of an ingredient clause
+  const COUNTABLE_INFLECTIONS = {
+    'ביצה': { sg: 'ביצה', pl: 'ביצים' },
+    'ביצים': { sg: 'ביצה', pl: 'ביצים' },
+    'חלמון': { sg: 'חלמון', pl: 'חלמונים' },
+    'חלמונים': { sg: 'חלמון', pl: 'חלמונים' },
+    'חלבון': { sg: 'חלבון', pl: 'חלבונים' },
+    'חלבונים': { sg: 'חלבון', pl: 'חלבונים' },
+    'בצל': { sg: 'בצל', pl: 'בצלים' },
+    'בצלים': { sg: 'בצל', pl: 'בצלים' },
+    'בטטה': { sg: 'בטטה', pl: 'בטטות' },
+    'בטטות': { sg: 'בטטה', pl: 'בטטות' },
+    'גזר': { sg: 'גזר', pl: 'גזרים' },
+    'גזרים': { sg: 'גזר', pl: 'גזרים' },
+    'תפוח אדמה': { sg: 'תפוח אדמה', pl: 'תפוחי אדמה' },
+    'תפוחי אדמה': { sg: 'תפוח אדמה', pl: 'תפוחי אדמה' },
+    'תפוח': { sg: 'תפוח', pl: 'תפוחים' },
+    'תפוחים': { sg: 'תפוח', pl: 'תפוחים' },
+    'לימון': { sg: 'לימון', pl: 'לימונים' },
+    'לימונים': { sg: 'לימון', pl: 'לימונים' },
+    'תפוז': { sg: 'תפוז', pl: 'תפוזים' },
+    'תפוזים': { sg: 'תפוז', pl: 'תפוזים' },
+    'עגבנייה': { sg: 'עגבנייה', pl: 'עגבניות' },
+    'עגבניה': { sg: 'עגבניה', pl: 'עגבניות' },
+    'עגבניות': { sg: 'עגבנייה', pl: 'עגבניות' },
+    'מלפפון': { sg: 'מלפפון', pl: 'מלפפונים' },
+    'מלפפונים': { sg: 'מלפפון', pl: 'מלפפונים' },
+    'קישוא': { sg: 'קישוא', pl: 'קישואים' },
+    'קישואים': { sg: 'קישוא', pl: 'קישואים' },
+    'חציל': { sg: 'חציל', pl: 'חצילים' },
+    'חצילים': { sg: 'חציל', pl: 'חצילים' },
+    'חזה עוף': { sg: 'חזה עוף', pl: 'חזות עוף' },
+    'חזות עוף': { sg: 'חזה עוף', pl: 'חזות עוף' },
+    'מרגרינה': { sg: 'מרגרינה', pl: 'מרגרינות' },
+    'שמנת מתוקה': { sg: 'שמנת מתוקה', pl: 'שמנת מתוקה' },
+    'שמנת חמוצה': { sg: 'שמנת חמוצה', pl: 'שמנת חמוצה' },
+    "ריצ'": { sg: "ריצ'", pl: "ריצ'" },
+    'אבקת אפייה': { sg: 'אבקת אפייה', pl: 'אבקת אפייה' },
+    'אבקת אפיה': { sg: 'אבקת אפיה', pl: 'אבקת אפיה' },
+    'סוכר וניל': { sg: 'סוכר וניל', pl: 'סוכר וניל' },
+  };
+
+  function inflectUnitOrNoun(word, scaledVal) {
+    const info = UNIT_INFLECTIONS[word] || COUNTABLE_INFLECTIONS[word];
+    if (!info) return word;
+    return scaledVal > 1.001 ? info.pl : info.sg;
+  }
+
+  function normalizeIngredientForScaling(raw) {
+    let s = String(raw || "")
+      .replace(/[\u00a0\u200e\u200f\u202a-\u202e]/g, " ")
+      .replace(/[½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/g, (m) => {
+        const map = {
+          "½": " 1/2 ",
+          "⅓": " 1/3 ",
+          "⅔": " 2/3 ",
+          "¼": " 1/4 ",
+          "¾": " 3/4 ",
+          "⅕": " 1/5 ",
+          "⅖": " 2/5 ",
+          "⅗": " 3/5 ",
+          "⅘": " 4/5 ",
+          "⅙": " 1/6 ",
+          "⅚": " 5/6 ",
+          "⅛": " 1/8 ",
+          "⅜": " 3/8 ",
+          "⅝": " 5/8 ",
+          "⅞": " 7/8 ",
+        };
+        return map[m] || m;
+      })
+      .replace(/(\d+\/\d+|\d+(?:\.\d+)?)([\u0590-\u05ff])/g, "$1 $2")
+      .replace(/\s+/g, " ")
+      .trim();
+    return s;
+  }
+
+  function parseNumericTokenValue(txt) {
+    const t = txt.trim();
+    const mixedWord = t.match(/^(\d+(?:\.\d+)?)\s*ו-?\s*(חצי|רבע|שליש|שלושת\s+רבעי|שלושה\s+רבעים|שני\s+שלישים|שני\s+שליש)$/);
+    if (mixedWord) {
+      const fKey = mixedWord[2].replace(/\s+/g, " ");
+      return parseFloat(mixedWord[1]) + (HEBREW_FRAC_WORDS[fKey] || 0);
+    }
+    const mixedVeSlash = t.match(/^(\d+)\s*ו-?\s*(\d+)\s*\/\s*(\d+)$/);
+    if (mixedVeSlash) {
+      const d = parseFloat(mixedVeSlash[3]);
+      return d ? parseFloat(mixedVeSlash[1]) + parseFloat(mixedVeSlash[2]) / d : NaN;
+    }
+    const rtlMixed = t.match(/^(\d+)\s*\/\s*(\d+)\s+(\d+)$/);
+    if (rtlMixed) {
+      const d = parseFloat(rtlMixed[2]);
+      return d ? parseFloat(rtlMixed[3]) + parseFloat(rtlMixed[1]) / d : NaN;
+    }
+    const ltrMixed = t.match(/^(\d+)\s+(\d+)\s*\/\s*(\d+)$/);
+    if (ltrMixed) {
+      const d = parseFloat(ltrMixed[3]);
+      return d ? parseFloat(ltrMixed[1]) + parseFloat(ltrMixed[2]) / d : NaN;
+    }
+    const frac = t.match(/^(\d+)\s*\/\s*(\d+)$/);
+    if (frac) {
+      const d = parseFloat(frac[2]);
+      return d ? parseFloat(frac[1]) / d : NaN;
+    }
+    return parseFloat(t);
+  }
+
+  const IMPLICIT_UNIT_KEYS = Object.keys(UNIT_INFLECTIONS)
+    .filter((k) => !['כוסות', 'כוסיות', 'כפות', 'כפיות', 'חבילות', 'שקיות', 'קופסאות', 'פחיות', 'גביעי', 'מיכלי', 'מכלי', 'צרורות', 'ראשי', 'שיני', 'חפיסות', 'פרוסות', 'צנצנות', 'מקלות', 'נתחי', 'קוביות', 'גרם', "ג'", 'מ"ל'].includes(k))
+    .sort((a, b) => b.length - a.length);
+  const ALL_INFLECTABLE_KEYS = [...new Set([...Object.keys(UNIT_INFLECTIONS), ...Object.keys(COUNTABLE_INFLECTIONS)])]
+    .sort((a, b) => b.length - a.length);
+  const IMPLICIT_COUNTABLE_KEYS = Object.keys(COUNTABLE_INFLECTIONS)
+    .filter((k) => ['ביצה', 'חלמון', 'חלבון', 'בצל', 'בטטה', 'גזר', 'תפוח אדמה', 'תפוח', 'לימון', 'תפוז', 'עגבנייה', 'עגבניה', 'מלפפון', 'קישוא', 'חציל', 'חזה עוף', 'מרגרינה', 'שמנת מתוקה', 'שמנת חמוצה', "ריצ'", 'אבקת אפייה', 'אבקת אפיה', 'סוכר וניל'].includes(k))
+    .sort((a, b) => b.length - a.length);
+
+  function escapeRegexLiteral(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  const FOLLOW_INFLECT_RE = new RegExp(`^\\s+(${ALL_INFLECTABLE_KEYS.map(escapeRegexLiteral).join("|")})(?=$|[\\s,.)+\\-:])`);
+  const FOLLOW_HEB_ONE_RE = /^\s+(?:אחד|אחת)(?=$|[\s,.)+\-:])/;
+  const SCAN_IMPLICIT_LIST = [...IMPLICIT_UNIT_KEYS, ...IMPLICIT_COUNTABLE_KEYS]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegexLiteral)
+    .join("|");
+  const SCAN_FRAC_LIST = Object.keys(HEBREW_FRAC_WORDS)
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegexLiteral)
+    .join("|");
+  const SCAN_NUM_WORDS_LIST = Object.keys(HEBREW_NUM_WORDS)
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegexLiteral)
+    .join("|");
+
+  const QUANTITY_SCANNER_RE = new RegExp(
+    [
+      // 1) Number + Hebrew fraction ("1 וחצי", "2 ושני שליש")
+      `(\\d+(?:\\.\\d+)?\\s*ו-?\\s*(?:${SCAN_FRAC_LIST}))`,
+      // 2) Numeric mixed / slash / decimal ("2 ו-1/2", "1/2 2", "2 1/2", "3/4", "2.5", "200")
+      `(\\d+\\s*ו-?\\s*\\d+\\s*\\/\\s*\\d+|\\d+\\s*\\/\\s*\\d+\\s+\\d+|\\d+\\s+\\d+\\s*\\/\\s*\\d+|\\d+\\s*\\/\\s*\\d+|\\d+(?:\\.\\d+)?)`,
+      // 3) Unit/countable at start of clause with optional "וחצי"/"ורבע"/etc.
+      `((?:${SCAN_IMPLICIT_LIST})(?:\\s*ו-?\\s*(?:${SCAN_FRAC_LIST}))?)`,
+      // 4) Standalone Hebrew fraction ("חצי", "רבע", "שלושת רבעי")
+      `(${SCAN_FRAC_LIST})`,
+      // 5) Hebrew number word ("שתי", "שלוש", ...)
+      `(${SCAN_NUM_WORDS_LIST})`,
+    ].join("|"),
+    "g"
+  );
+
   /**
-   * Scales ingredient line quantities cleanly and highlights modified amounts.
+   * Scales ingredient line quantities cleanly (including implicit-1 units,
+   * Hebrew number/fraction words, and plural agreement) and highlights modified amounts.
    */
   function scaleIngredientLineHtml(line, mult) {
     const raw = String(line || "").trim();
     if (!raw) return "";
     if (mult === 1) return escapeHtml(raw);
 
-    // Replace unicode fractions with slash fractions first for uniform parsing
-    let normalized = raw.replace(/[½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/g, (m) => {
-      const map = {
-        "½": " 1/2 ",
-        "⅓": " 1/3 ",
-        "⅔": " 2/3 ",
-        "¼": " 1/4 ",
-        "¾": " 3/4 ",
-        "⅛": " 1/8 ",
-        "⅜": " 3/8 ",
-        "⅝": " 5/8 ",
-        "⅞": " 7/8 ",
-      };
-      return map[m] || m;
-    }).replace(/\s+/g, " ").trim();
-
-    // Matches:
-    // 1) "2 ו-1/2" or "2 ו 1/2"
-    // 2) "1/2 2" or "2 1/2" (mixed number in either RTL/LTR order)
-    // 3) "3/4" (slash fraction)
-    // 4) "2.5" or "200" (decimal or integer)
-    const tokenRegex =
-      /(\d+\s*ו-?\s*\d+\s*\/\s*\d+)|(\d+\s*\/\s*\d+\s+\d+)|(\d+\s+\d+\s*\/\s*\d+)|(\d+\s*\/\s*\d+)|(\d+(?:\.\d+)?)/g;
-
+    const normalized = normalizeIngredientForScaling(raw);
     let resultHtml = "";
     let lastIndex = 0;
     let match;
 
-    while ((match = tokenRegex.exec(normalized)) !== null) {
+    QUANTITY_SCANNER_RE.lastIndex = 0;
+    while ((match = QUANTITY_SCANNER_RE.exec(normalized)) !== null) {
       const fullMatch = match[0];
       const idx = match.index;
-      const beforeText = normalized.slice(lastIndex, idx);
-      const afterSlice = normalized.slice(idx + fullMatch.length, idx + fullMatch.length + 14);
+      if (idx < lastIndex) continue;
 
-      resultHtml += escapeHtml(beforeText);
+      const beforeAll = normalized.slice(0, idx);
+      const beforeChunk = normalized.slice(lastIndex, idx);
+      const afterAll = normalized.slice(idx + fullMatch.length);
 
-      // Don't scale temperatures ("180 מעלות") or percentage ("5%", "3%")
-      const isTempOrPercent =
-        /^\s*(מעלות|°|%)/.test(afterSlice) || /תבנית\s*$/.test(beforeText);
+      // Verify clean token boundaries for Hebrew-word matches (prevent partial word matches like חצי inside חציל)
+      const startsHebrew = /^[\u0590-\u05ff]/.test(fullMatch);
+      const endsHebrew = /[\u0590-\u05ff]$/.test(fullMatch);
+      const prevChar = idx > 0 ? normalized[idx - 1] : "";
+      const nextChar = afterAll.length > 0 ? afterAll[0] : "";
+      if (startsHebrew && /[\u0590-\u05ff]/.test(prevChar)) continue;
+      if (endsHebrew && /[\u0590-\u05ff]/.test(nextChar)) continue;
 
-      if (isTempOrPercent) {
+      resultHtml += escapeHtml(beforeChunk);
+
+      // Guard: temperatures, percentages, durations, dimensions, pan sizes
+      const isNonIngredientNum =
+        /^\s*(?:מעלות|°|%|דקות|דק'|שעות|שעה|ס"מ|מ"מ|סמ|ממ)(?=$|[\s,.)])/.test(afterAll) ||
+        /(?:תבנית|קוטר|מס'|גודל|דרגת)\s*$/.test(beforeAll);
+
+      if (isNonIngredientNum) {
         resultHtml += escapeHtml(fullMatch);
-      } else {
-        let numericValue = NaN;
-        if (match[1]) {
-          // e.g. "2 ו-1/2"
-          const parts = fullMatch.split(/ו-?/);
-          const w = parseFloat(parts[0].trim());
-          const [n, d] = parts[1].split("/").map((s) => parseFloat(s.trim()));
-          if (d) numericValue = w + n / d;
-        } else if (match[2]) {
-          // e.g. "1/2 2"
-          const parts = fullMatch.trim().split(/\s+/);
-          const [n, d] = parts[0].split("/").map((s) => parseFloat(s.trim()));
-          const w = parseFloat(parts[1]);
-          if (d) numericValue = w + n / d;
-        } else if (match[3]) {
-          // e.g. "2 1/2"
-          const parts = fullMatch.trim().split(/\s+/);
-          const w = parseFloat(parts[0]);
-          const [n, d] = parts[1].split("/").map((s) => parseFloat(s.trim()));
-          if (d) numericValue = w + n / d;
-        } else if (match[4]) {
-          // e.g. "3/4"
-          const [n, d] = fullMatch.split("/").map((s) => parseFloat(s.trim()));
-          if (d) numericValue = n / d;
-        } else if (match[5]) {
-          numericValue = parseFloat(fullMatch);
-        }
+        lastIndex = idx + fullMatch.length;
+        continue;
+      }
 
+      // Case A: Numeric / mixed numeric match (groups 1 or 2)
+      if (match[1] || match[2]) {
+        const numericValue = parseNumericTokenValue(fullMatch);
         if (Number.isFinite(numericValue) && numericValue > 0) {
-          const scaled = formatCulinaryNumber(numericValue * mult);
-          resultHtml += `<span class="scaled-num">${escapeHtml(scaled)}</span>`;
-        } else {
-          resultHtml += escapeHtml(fullMatch);
+          const scaledNum = numericValue * mult;
+          const scaledText = formatCulinaryNumber(scaledNum);
+          resultHtml += `<span class="scaled-num">${escapeHtml(scaledText)}</span>`;
+
+          // Adjust following unit/countable inflection if present (e.g. 1 כוס -> 2 כוסות)
+          const unitMatch = afterAll.match(FOLLOW_INFLECT_RE);
+          if (unitMatch) {
+            const matchedUnit = unitMatch[1];
+            const inflected = inflectUnitOrNoun(matchedUnit, scaledNum);
+            const leadingSpace = unitMatch[0].slice(0, unitMatch[0].length - matchedUnit.length);
+            resultHtml += escapeHtml(leadingSpace + inflected);
+            lastIndex = idx + fullMatch.length + unitMatch[0].length;
+            QUANTITY_SCANNER_RE.lastIndex = lastIndex;
+            continue;
+          }
+          lastIndex = idx + fullMatch.length;
+          continue;
         }
       }
 
+      // Case B: Implicit 1 unit or countable item (group 3), e.g., "כוס קקאו", "כף שמן", "ביצה", "כוס וחצי קמח"
+      if (match[3]) {
+        const isAtClauseStart =
+          beforeAll.trim() === "" ||
+          /(?:[,+:]|(?:^|\s)(?:או|וגם|עם|ועוד))\s*$/.test(beforeAll);
+        const precededByUnmeasured =
+          /(?:^|\s)(?:מעט|קצת|קורט|חופן|טיפה|טיפת|לפי|כמות|בערך|מלא|חצי|רבע|שליש|כל)\s*$/.test(beforeAll);
+        const isHeaderOrPhrase =
+          /^\s*:/.test(afterAll) ||
+          /^\s+(?:לפי הטעם|להגשה|לעיטור|למריחה|להברשה|גס|טחון|גדולים|קטנים)\b/.test(afterAll);
+
+        if (isAtClauseStart && !precededByUnmeasured && !isHeaderOrPhrase) {
+          // Check optional "וחצי"/"ורבע" suffix inside fullMatch
+          const veMatch = fullMatch.match(new RegExp(`^(.+?)\\s*ו-?\\s*(${SCAN_FRAC_LIST})$`));
+          let baseUnit = fullMatch;
+          let baseVal = 1;
+          if (veMatch) {
+            baseUnit = veMatch[1].trim();
+            baseVal = 1 + (HEBREW_FRAC_WORDS[veMatch[2].replace(/\s+/g, " ")] || 0);
+          }
+
+          const scaledNum = baseVal * mult;
+          const scaledText = formatCulinaryNumber(scaledNum);
+          const inflected = inflectUnitOrNoun(baseUnit, scaledNum);
+
+          // Consume trailing "אחד"/"אחת" (e.g. "ביצה אחת שלמה" -> "2 ביצים שלמה")
+          let consumedExtra = 0;
+          const oneMatch = afterAll.match(FOLLOW_HEB_ONE_RE);
+          if (oneMatch && !veMatch) {
+            consumedExtra = oneMatch[0].length;
+          }
+
+          resultHtml += `<span class="scaled-num">${escapeHtml(scaledText)}</span> ${escapeHtml(inflected)}`;
+          lastIndex = idx + fullMatch.length + consumedExtra;
+          QUANTITY_SCANNER_RE.lastIndex = lastIndex;
+          continue;
+        }
+      }
+
+      // Case C: Standalone Hebrew fraction ("חצי כוס סוכר", "רבע בצל", "שלושת רבעי כוס")
+      if (match[4]) {
+        const fracKey = fullMatch.replace(/\s+/g, " ");
+        const fracVal = HEBREW_FRAC_WORDS[fracKey];
+        const unitMatch = afterAll.match(FOLLOW_INFLECT_RE);
+        const isAdjectiveLike = /^\s+(?:יבש|מתוק|מריר|חלב|גס|טחון|אפוי|כמות|שעה|שעות|דקה|דקות)/.test(afterAll);
+        if (fracVal && unitMatch && !isAdjectiveLike) {
+          const scaledNum = fracVal * mult;
+          const scaledText = formatCulinaryNumber(scaledNum);
+          const matchedUnit = unitMatch[1];
+          const inflected = inflectUnitOrNoun(matchedUnit, scaledNum);
+          const leadingSpace = unitMatch[0].slice(0, unitMatch[0].length - matchedUnit.length);
+          resultHtml += `<span class="scaled-num">${escapeHtml(scaledText)}</span>${escapeHtml(leadingSpace + inflected)}`;
+          lastIndex = idx + fullMatch.length + unitMatch[0].length;
+          QUANTITY_SCANNER_RE.lastIndex = lastIndex;
+          continue;
+        }
+      }
+
+      // Case D: Standalone Hebrew number word before unit/countable ("שתי ביצים", "שלוש כפות")
+      if (match[5]) {
+        const numVal = HEBREW_NUM_WORDS[fullMatch];
+        const unitMatch = afterAll.match(FOLLOW_INFLECT_RE);
+        if (numVal && unitMatch) {
+          const scaledNum = numVal * mult;
+          const scaledText = formatCulinaryNumber(scaledNum);
+          const matchedUnit = unitMatch[1];
+          const inflected = inflectUnitOrNoun(matchedUnit, scaledNum);
+          const leadingSpace = unitMatch[0].slice(0, unitMatch[0].length - matchedUnit.length);
+          resultHtml += `<span class="scaled-num">${escapeHtml(scaledText)}</span>${escapeHtml(leadingSpace + inflected)}`;
+          lastIndex = idx + fullMatch.length + unitMatch[0].length;
+          QUANTITY_SCANNER_RE.lastIndex = lastIndex;
+          continue;
+        }
+      }
+
+      // Fallback: leave unchanged
+      resultHtml += escapeHtml(fullMatch);
       lastIndex = idx + fullMatch.length;
     }
 
@@ -462,13 +805,246 @@
   }
 
   // =========================================================================
+  // LOCAL STORAGE PREFERENCES (FAVORITES, RECENTLY VIEWED, VIEW MODE)
+  // =========================================================================
+
+  function getGhToken() {
+    try {
+      return (localStorage.getItem(STORAGE_GH_TOKEN_KEY) || "").trim();
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function setGhToken(token) {
+    try {
+      if (token) {
+        localStorage.setItem(STORAGE_GH_TOKEN_KEY, token.trim());
+      } else {
+        localStorage.removeItem(STORAGE_GH_TOKEN_KEY);
+      }
+    } catch (_) {}
+    updateCloudSyncBadge();
+  }
+
+  function updateCloudSyncBadge() {
+    const hasToken = Boolean(getGhToken());
+    if (els.cloudSyncBtn) {
+      els.cloudSyncBtn.classList.toggle("cloud-connected", hasToken);
+    }
+    if (els.cloudSyncBtnLabel) {
+      els.cloudSyncBtnLabel.textContent = hasToken ? "מחובר לענן ✓" : "שמירה בענן";
+    }
+    if (els.cloudSyncStatusBox) {
+      els.cloudSyncStatusBox.classList.toggle("connected", hasToken);
+      els.cloudSyncStatusBox.textContent = hasToken
+        ? "✓ מפתח גישה מחובר — כל עריכה, הוספת מתכון או סיבוב תמונה יישמרו אוטומטית לכל המשפחה ב-GitHub."
+        : "מצב שמירה מקומית בדפדפן: כל עריכה וסיבוב נשמרים מיד במכשיר זה. לחיבור ענן קבוע הזינו מפתח גישה למטה.";
+    }
+  }
+
+  function encodeUtf8Base64(str) {
+    const bytes = new TextEncoder().encode(str);
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
+  async function githubPutFile(repoPath, base64Content, commitMessage) {
+    const token = getGhToken();
+    if (!token) throw new Error("No GitHub token configured");
+    const apiBase = `https://api.github.com/repos/${GH_REPO_OWNER}/${GH_REPO_NAME}/contents/${repoPath}`;
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+    };
+
+    let sha = undefined;
+    const getRes = await fetch(apiBase, { headers });
+    if (getRes.ok) {
+      const meta = await getRes.json();
+      sha = meta.sha;
+    }
+
+    const putBody = { message: commitMessage, content: base64Content, branch: "main" };
+    if (sha) putBody.sha = sha;
+
+    const putRes = await fetch(apiBase, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify(putBody),
+    });
+    if (!putRes.ok) {
+      const errData = await putRes.json().catch(() => ({}));
+      throw new Error(errData.message || `GitHub HTTP ${putRes.status}`);
+    }
+    return putRes.json();
+  }
+
+  async function syncRecipesJsonToGitHub(commitMessage) {
+    const payload = {
+      updatedAt: new Date().toISOString().slice(0, 10),
+      categories: state.categories,
+      recipes: state.recipes,
+      courseGallery: state.courseGallery,
+      imageRotations: state.imageRotations,
+    };
+    const jsonStr = JSON.stringify(payload, null, 2);
+    return githubPutFile("public/data/recipes.json", encodeUtf8Base64(jsonStr), commitMessage);
+  }
+
+  function loadJsonStorage(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function saveJsonStorage(key, val) {
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+    } catch (_) {}
+  }
+
+  function getImageRotation(rawPath) {
+    if (!rawPath || String(rawPath).startsWith("data:")) return 0;
+    const deg = state.imageRotations[stripQuery(rawPath)] || 0;
+    return ((deg % 360) + 360) % 360;
+  }
+
+  function loadLocalFavoritesMap() {
+    return loadJsonStorage(STORAGE_FAVS_KEY, {});
+  }
+
+  function saveLocalFavoriteOverride(recipeId, isFav) {
+    const map = loadLocalFavoritesMap();
+    map[String(recipeId)] = Boolean(isFav);
+    saveJsonStorage(STORAGE_FAVS_KEY, map);
+  }
+
+  function loadRecentlyViewedIds() {
+    const arr = loadJsonStorage(STORAGE_RECENT_KEY, []);
+    return Array.isArray(arr) ? arr : [];
+  }
+
+  function recordRecentlyViewed(recipeId) {
+    const idStr = String(recipeId);
+    const prev = loadRecentlyViewedIds().filter((x) => String(x) !== idStr);
+    prev.unshift(idStr);
+    saveJsonStorage(STORAGE_RECENT_KEY, prev.slice(0, 6));
+    renderRecentlyViewed();
+  }
+
+  function renderRecentlyViewed() {
+    const recentIds = loadRecentlyViewedIds();
+    const recentRecipes = recentIds
+      .map((id) => state.recipes.find((r) => String(r.id) === String(id)))
+      .filter(Boolean);
+
+    const chipsHtml = recentRecipes
+      .map((r) => {
+        const catMeta = getCategoryMeta(r.categoryId, r.category);
+        return `<button type="button" class="recent-chip" data-recent-id="${escapeHtml(r.id)}"><span>${escapeHtml(catMeta.icon)}</span><span>${escapeHtml(r.title)}</span></button>`;
+      })
+      .join("");
+
+    // Home recently viewed bar
+    if (els.homeRecentlyViewedBar && els.homeRecentlyViewedList) {
+      if (recentRecipes.length === 0) {
+        els.homeRecentlyViewedBar.classList.add("hidden");
+      } else {
+        els.homeRecentlyViewedBar.classList.remove("hidden");
+        els.homeRecentlyViewedList.innerHTML = chipsHtml;
+      }
+    }
+
+    // Browse recently viewed bar
+    if (!els.recentlyViewedBar || !els.recentlyViewedList) return;
+    const isFiltering =
+      state.activeCategoryId !== "all" ||
+      state.searchQuery.trim() !== "" ||
+      state.kashrutFilter !== "all" ||
+      state.sourceFilter !== "all";
+    if (isFiltering || recentRecipes.length === 0) {
+      els.recentlyViewedBar.classList.add("hidden");
+      return;
+    }
+
+    els.recentlyViewedBar.classList.remove("hidden");
+    els.recentlyViewedList.innerHTML = chipsHtml;
+  }
+
+  function applyViewMode(mode) {
+    state.viewMode = mode === "list" ? "list" : "grid";
+    try {
+      localStorage.setItem(STORAGE_VIEW_KEY, state.viewMode);
+    } catch (_) {}
+    if (els.recipesGrid) {
+      els.recipesGrid.classList.toggle("list-view", state.viewMode === "list");
+    }
+    if (els.viewGridBtn) els.viewGridBtn.classList.toggle("active", state.viewMode === "grid");
+    if (els.viewListBtn) els.viewListBtn.classList.toggle("active", state.viewMode === "list");
+  }
+
+  function highlightSearchHtml(text, query) {
+    const clean = String(text || "");
+    const q = String(query || "").trim();
+    if (!q) return escapeHtml(clean);
+    const terms = q
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 2);
+    if (terms.length === 0) return escapeHtml(clean);
+
+    const pattern = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    const re = new RegExp(`(${pattern})`, "gi");
+    let out = "";
+    let last = 0;
+    let m;
+    while ((m = re.exec(clean)) !== null) {
+      out += escapeHtml(clean.slice(last, m.index));
+      out += `<mark class="search-highlight">${escapeHtml(m[0])}</mark>`;
+      last = m.index + m[0].length;
+    }
+    out += escapeHtml(clean.slice(last));
+    return out;
+  }
+
+  function renderNotesHtmlWithLinks(rawNotes) {
+    const str = String(rawNotes || "").trim();
+    const urlRe = /(https?:\/\/[^\s<>"']+)/g;
+    let out = "";
+    let last = 0;
+    let m;
+    while ((m = urlRe.exec(str)) !== null) {
+      out += escapeHtml(str.slice(last, m.index));
+      const url = m[0];
+      out += `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-terracotta);font-weight:700;text-decoration:underline;">${escapeHtml(url)}</a>`;
+      last = m.index + url.length;
+    }
+    out += escapeHtml(str.slice(last));
+    return out.replace(/\n/g, "<br>");
+  }
+
+  // =========================================================================
   // DATA LOADING & API CALLS
   // =========================================================================
 
   async function fetchRecipesData(showToastOnComplete = false) {
     try {
-      let res = await fetch("/api/recipes", { cache: "no-store" }).catch(() => null);
-      if (!res || !res.ok) {
+      let apiRes = await fetch("/api/recipes", { cache: "no-store" }).catch(() => null);
+      state.isLocalServer = Boolean(apiRes && apiRes.ok);
+      document.body.classList.toggle("static-cloud-mode", !state.isLocalServer);
+      updateCloudSyncBadge();
+
+      let res = state.isLocalServer ? apiRes : null;
+      if (!res) {
         // Fallback for static hosting (e.g. GitHub Pages)
         res = await fetch("data/recipes.json", { cache: "no-store" }).catch(() => null);
       }
@@ -478,9 +1054,37 @@
       if (Array.isArray(data.categories) && data.categories.length > 0) {
         state.categories = data.categories;
       }
-      state.recipes = Array.isArray(data.recipes) ? data.recipes : [];
+
+      const cloudRotations = data.imageRotations && typeof data.imageRotations === "object" ? data.imageRotations : {};
+      const localRotations = !state.isLocalServer ? loadJsonStorage(STORAGE_ROTATIONS_KEY, {}) : {};
+      state.imageRotations = { ...cloudRotations, ...localRotations };
+
+      let loadedRecipes = Array.isArray(data.recipes) ? data.recipes : [];
+      if (!state.isLocalServer) {
+        const localAdded = loadJsonStorage(STORAGE_ADDED_KEY, []);
+        const localEdits = loadJsonStorage(STORAGE_EDITS_KEY, {});
+        const existingIds = new Set(loadedRecipes.map((r) => String(r.id)));
+        const extraAdded = Array.isArray(localAdded)
+          ? localAdded.filter((r) => r && !existingIds.has(String(r.id)))
+          : [];
+        loadedRecipes = [...extraAdded, ...loadedRecipes].map((r) => {
+          const override = localEdits[String(r.id)];
+          return override ? { ...r, ...override } : r;
+        });
+      }
+
+      const localFavs = loadLocalFavoritesMap();
+      state.recipes = loadedRecipes.map((r) => {
+        const key = String(r.id);
+        if (Object.prototype.hasOwnProperty.call(localFavs, key)) {
+          return { ...r, favorite: Boolean(localFavs[key]) };
+        }
+        return r;
+      });
       state.courseGallery = Array.isArray(data.courseGallery) ? data.courseGallery : [];
 
+      applyViewMode(state.viewMode);
+      setViewScreen(state.viewScreen);
       renderAll();
 
       // Check URL hash for direct recipe link
@@ -505,6 +1109,7 @@
 
     const newFav = !recipe.favorite;
     recipe.favorite = newFav;
+    saveLocalFavoriteOverride(recipeId, newFav);
     renderHeaderStats();
     renderCategoryNav();
     renderMainContent();
@@ -512,23 +1117,53 @@
       updateDetailFavButton(newFav);
     }
 
-    try {
-      const res = await fetch(`/api/recipes/${encodeURIComponent(recipeId)}/favorite`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ favorite: newFav }),
-      });
-      if (res.ok) {
-        showToast(newFav ? "נוסף למועדפים ⭐" : "הוסר מהמועדפים");
+    if (state.isLocalServer) {
+      try {
+        await fetch(`/api/recipes/${encodeURIComponent(recipeId)}/favorite`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ favorite: newFav }),
+        });
+      } catch (err) {
+        console.error("Failed toggling favorite on local server:", err);
       }
-    } catch (err) {
-      console.error("Failed toggling favorite:", err);
     }
+    showToast(newFav ? "נוסף למועדפים ⭐" : "הוסר מהמועדפים");
   }
 
   async function rotateImageOnServer(rawImagePath, degrees) {
     if (!rawImagePath) return;
     const cleanPath = stripQuery(rawImagePath);
+
+    if (!state.isLocalServer) {
+      const nextDeg = (((state.imageRotations[cleanPath] || 0) + degrees) % 360 + 360) % 360;
+      state.imageRotations[cleanPath] = nextDeg;
+      saveJsonStorage(STORAGE_ROTATIONS_KEY, state.imageRotations);
+
+      if (state.currentRecipeId) {
+        const currentRecipe = getCurrentRecipe();
+        if (currentRecipe) renderDetailMediaColumn(currentRecipe);
+      }
+      if (!els.lightboxModal.classList.contains("hidden")) {
+        renderLightboxSlide();
+      }
+      renderMainContent();
+
+      if (getGhToken()) {
+        try {
+          showToast("שומר סיבוב תמונה בענן לכל המשפחה...");
+          await syncRecipesJsonToGitHub(`סיבוב תמונה (${nextDeg}°)`);
+          showToast("התמונה סובבה ונשמרה בענן ✓ (האתר יתעדכן תוך כדקה)");
+        } catch (err) {
+          console.error("Cloud rotate sync error:", err);
+          showToast("התמונה סובבה במכשיר, אך השמירה בענן נכשלה: " + err.message);
+        }
+      } else {
+        showToast("התמונה סובבה ונשמרה במכשיר זה ✓");
+      }
+      return;
+    }
+
     try {
       showToast("מסובב ושומר תמונה...");
       const res = await fetch("/api/rotate-image", {
@@ -541,6 +1176,8 @@
         throw new Error(data.error || "שגיאה בסיבוב התמונה");
       }
 
+      // Reset CSS rotation override since physical file on disk was rotated
+      delete state.imageRotations[cleanPath];
       // Store cache-busted URL so all views immediately reload the rotated image
       state.imageCacheBusters[cleanPath] = data.imageUrl;
 
@@ -656,11 +1293,70 @@
   }
 
   // =========================================================================
-  // RENDERING: HEADER STATS, SIDEBAR & MAIN GRID
+  // RENDERING: CONCEPT 3 HOME, HEADER STATS, SIDEBAR & MAIN GRID
   // =========================================================================
+
+  function setViewScreen(screen) {
+    state.viewScreen = screen === "browse" ? "browse" : "home";
+    if (els.homeLandingView) {
+      els.homeLandingView.classList.toggle("hidden", state.viewScreen !== "home");
+    }
+    if (els.browseWorkspaceView) {
+      els.browseWorkspaceView.classList.toggle("hidden", state.viewScreen !== "browse");
+    }
+  }
+
+  function renderHomeCategoriesGrid() {
+    if (!els.homeCategoriesGrid) return;
+    const totalCount = state.recipes.length;
+    if (els.homeTotalRecipesNum) {
+      els.homeTotalRecipesNum.textContent = totalCount.toLocaleString("he-IL");
+    }
+
+    const countsByCatId = {};
+    for (const c of state.categories) countsByCatId[c.id] = 0;
+    for (const r of state.recipes) {
+      // Respect active kashrut filter on home if selected
+      if (state.kashrutFilter !== "all") {
+        if (state.kashrutFilter === "פסח") {
+          if (!isPesachRecipe(r)) continue;
+        } else if ((r.kashrut || "פרווה") !== state.kashrutFilter) {
+          continue;
+        }
+      }
+      const cid = r.categoryId || getCategoryMeta("", r.category).id;
+      countsByCatId[cid] = (countsByCatId[cid] || 0) + 1;
+    }
+
+    let html = state.categories
+      .map((cat) => {
+        const count = countsByCatId[cat.id] || 0;
+        return `
+          <button type="button" class="home-cat-tile cat-theme-${escapeHtml(cat.id)}" data-home-cat="${escapeHtml(cat.id)}">
+            <span class="home-cat-icon">${escapeHtml(cat.icon || "🍲")}</span>
+            <span class="home-cat-name">${escapeHtml(cat.name)}</span>
+            <span class="home-cat-count">${count} מתכונים</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    if (state.courseGallery && state.courseGallery.length > 0 && state.kashrutFilter === "all") {
+      html += `
+        <button type="button" class="home-cat-tile cat-theme-gallery" data-home-cat="course-gallery">
+          <span class="home-cat-icon">📸</span>
+          <span class="home-cat-name">גלריית קורס תמי</span>
+          <span class="home-cat-count">${state.courseGallery.length} תמונות</span>
+        </button>
+      `;
+    }
+
+    els.homeCategoriesGrid.innerHTML = html;
+  }
 
   function renderAll() {
     renderHeaderStats();
+    renderHomeCategoriesGrid();
     renderCategoryNav();
     renderMainContent();
   }
@@ -740,7 +1436,9 @@
 
   function buildRecipePreviewSnippet(r) {
     if (Array.isArray(r.ingredients) && r.ingredients.length > 0) {
-      return "מצרכים: " + r.ingredients.slice(0, 4).join(" • ");
+      const pureIngs = r.ingredients.filter((line) => !isIngredientSectionHeader(line));
+      const preview = (pureIngs.length > 0 ? pureIngs : r.ingredients).slice(0, 4).join(" • ");
+      return "מצרכים: " + preview;
     }
     if (Array.isArray(r.steps) && r.steps.length > 0) {
       return r.steps.slice(0, 2).join(" ");
@@ -758,6 +1456,18 @@
     return "לחצו לצפייה במתכון המלא";
   }
 
+  function buildCardFooterMeta(r) {
+    if (r.prepTime) return `⏱️ ${escapeHtml(r.prepTime)}`;
+    const ingCount = (r.ingredients || []).filter((line) => !isIngredientSectionHeader(line)).length;
+    const stepCount = (r.steps || []).length;
+    if (ingCount > 0 && stepCount > 0) {
+      return `🧺 ${ingCount} מצרכים • ${stepCount} שלבים`;
+    }
+    if (ingCount > 0) return `🧺 ${ingCount} מצרכים`;
+    if (r.subcategory) return escapeHtml(r.subcategory);
+    return "מתכון ביתי";
+  }
+
   function getSourceLabelBadge(r) {
     const imgCount = Array.isArray(r.originalImages) ? r.originalImages.length : 0;
     if (imgCount > 1) return `📷 ${imgCount} עמודים`;
@@ -768,6 +1478,8 @@
   }
 
   function renderMainContent() {
+    renderRecentlyViewed();
+
     const hasNonDefaultFilters =
       state.activeCategoryId !== "all" ||
       state.searchQuery.trim() !== "" ||
@@ -841,8 +1553,10 @@
             ? `<span class="badge badge-kashrut-פסח">🍷 פסח</span>`
             : "";
 
+        const thumbRot = hasImg ? getImageRotation(r.originalImages[0]) : 0;
+        const thumbRotStyle = thumbRot ? ` style="transform: rotate(${thumbRot}deg);"` : "";
         const mediaContent = hasImg
-          ? `<img src="${escapeHtml(thumbUrl)}" alt="${escapeHtml(r.title)}" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling.classList.remove('hidden');" />
+          ? `<img src="${escapeHtml(thumbUrl)}" alt="${escapeHtml(r.title)}" loading="lazy"${thumbRotStyle} onerror="this.style.display='none'; this.nextElementSibling.classList.remove('hidden');" />
              <div class="card-media-placeholder hidden">
                <span class="placeholder-icon">${escapeHtml(catMeta.icon)}</span>
                <span class="placeholder-cat-label">${escapeHtml(catMeta.name)}</span>
@@ -852,8 +1566,12 @@
                <span class="placeholder-cat-label">${escapeHtml(catMeta.name)}</span>
              </div>`;
 
+        const cardFooterMeta = buildCardFooterMeta(r);
+        const titleHtml = highlightSearchHtml(r.title, state.searchQuery);
+        const snippetHtml = highlightSearchHtml(snippet, state.searchQuery);
+
         return `
-          <article class="recipe-card" data-recipe-id="${escapeHtml(r.id)}" tabindex="0" role="button" aria-label="${escapeHtml(r.title)}">
+          <article class="recipe-card cat-theme-${escapeHtml(catMeta.id)}" data-recipe-id="${escapeHtml(r.id)}" tabindex="0" role="button" aria-label="${escapeHtml(r.title)}">
             <div class="card-media">
               ${mediaContent}
               <div class="card-top-overlay">
@@ -877,11 +1595,11 @@
                 ${pesachBadge}
               </div>
 
-              <h3 class="card-title">${escapeHtml(r.title)}</h3>
-              <p class="card-preview-text">${escapeHtml(snippet)}</p>
+              <h3 class="card-title">${titleHtml}</h3>
+              <p class="card-preview-text">${snippetHtml}</p>
 
               <div class="card-footer">
-                <span>${r.prepTime ? `⏱️ ${escapeHtml(r.prepTime)}` : r.subcategory ? escapeHtml(r.subcategory) : "מתכון ביתי"}</span>
+                <span>${cardFooterMeta}</span>
                 <span class="card-open-cta">פתיחת מתכון ←</span>
               </div>
             </div>
@@ -900,6 +1618,24 @@
     return state.recipes.find((r) => String(r.id) === String(state.currentRecipeId)) || null;
   }
 
+  function setMobileActivePane(pane) {
+    state.mobileActivePane = pane || "ingredients";
+    if (els.detailMobileTabs) {
+      els.detailMobileTabs.querySelectorAll(".mobile-tab-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.pane === state.mobileActivePane);
+      });
+    }
+    if (els.detailIngredientsPane) {
+      els.detailIngredientsPane.classList.toggle("mobile-active", state.mobileActivePane === "ingredients");
+    }
+    if (els.detailStepsPane) {
+      els.detailStepsPane.classList.toggle("mobile-active", state.mobileActivePane === "steps");
+    }
+    if (els.detailMediaCol) {
+      els.detailMediaCol.classList.toggle("mobile-active", state.mobileActivePane === "media");
+    }
+  }
+
   function openRecipeDetail(recipeId) {
     const recipe = state.recipes.find((r) => String(r.id) === String(recipeId));
     if (!recipe) return;
@@ -909,6 +1645,7 @@
     state.checkedIngredients = new Set();
     state.activeStepIndex = null;
     state.currentImageIndex = 0;
+    state.mediaCollapsed = false;
 
     // Reset multiplier buttons UI
     document.querySelectorAll(".mult-btn").forEach((btn) => {
@@ -920,6 +1657,7 @@
       history.replaceState(null, "", `#recipe=${encodeURIComponent(recipe.id)}`);
     }
 
+    recordRecentlyViewed(recipe.id);
     renderRecipeDetailModal(recipe);
     els.recipeDetailModal.classList.remove("hidden");
     document.body.style.overflow = "hidden";
@@ -977,13 +1715,47 @@
     renderDetailSteps(recipe);
     renderDetailRawTextAndNotes(recipe);
 
+    // Pane visibility (avoid empty columns if a recipe has only steps or only ingredients)
+    const hasIngredientsPane = Array.isArray(recipe.ingredients) && recipe.ingredients.length > 0;
+    const hasStepsPane =
+      (Array.isArray(recipe.steps) && recipe.steps.length > 0) ||
+      !els.detailRawTextSection.classList.contains("hidden") ||
+      !els.detailNotesSection.classList.contains("hidden");
+
+    if (els.detailIngredientsPane) {
+      els.detailIngredientsPane.classList.toggle("hidden", !hasIngredientsPane);
+    }
+    if (els.detailStepsPane) {
+      els.detailStepsPane.classList.toggle("hidden", !hasStepsPane);
+    }
+
+    const textPaneCount = (hasIngredientsPane ? 1 : 0) + (hasStepsPane ? 1 : 0);
+
     // Render Media Column (Original Images & PDF)
     const hasMedia = hasOriginalImages(recipe) || hasOriginalPdf(recipe);
     els.detailMediaCol.classList.toggle("hidden", !hasMedia);
-    els.detailHybridGrid.classList.toggle("single-col-text", !hasMedia);
+    els.detailHybridGrid.classList.toggle("has-media", hasMedia);
+    els.detailHybridGrid.classList.toggle("no-media", !hasMedia);
+    els.detailHybridGrid.classList.toggle("single-pane-only", !hasMedia && textPaneCount === 1);
+    els.detailHybridGrid.classList.toggle("media-collapsed", Boolean(hasMedia && state.mediaCollapsed));
+
+    if (els.toggleMediaPaneBtn) {
+      els.toggleMediaPaneBtn.classList.toggle("hidden", !hasMedia);
+      els.toggleMediaPaneBtn.classList.toggle("active", Boolean(hasMedia && !state.mediaCollapsed));
+      if (els.toggleMediaPaneLabel) {
+        els.toggleMediaPaneLabel.textContent = state.mediaCollapsed ? "הצג צילום מקורי" : "הסתר צילום מקורי";
+      }
+    }
+    if (els.mobileMediaTabBtn) {
+      els.mobileMediaTabBtn.classList.toggle("hidden", !hasMedia);
+    }
+
     if (hasMedia) {
       renderDetailMediaColumn(recipe);
     }
+
+    // Default mobile active tab to the first non-empty pane
+    setMobileActivePane(hasIngredientsPane ? "ingredients" : hasStepsPane ? "steps" : "media");
   }
 
   function renderDetailIngredients(recipe) {
@@ -1068,7 +1840,7 @@
 
     if (recipe.notes && String(recipe.notes).trim()) {
       els.detailNotesSection.classList.remove("hidden");
-      els.detailNotesContent.textContent = String(recipe.notes).trim();
+      els.detailNotesContent.innerHTML = renderNotesHtmlWithLinks(recipe.notes);
     } else {
       els.detailNotesSection.classList.add("hidden");
     }
@@ -1084,9 +1856,14 @@
       }
       const currentRaw = images[state.currentImageIndex];
       const resolvedUrl = resolveAssetUrl(currentRaw);
+      const deg = getImageRotation(currentRaw);
 
       els.detailImageStage.classList.remove("hidden");
       els.detailImageControlsBar.classList.remove("hidden");
+      els.detailMainImage.classList.remove("rot-90", "rot-180", "rot-270");
+      if (deg === 90 || deg === 180 || deg === 270) {
+        els.detailMainImage.classList.add(`rot-${deg}`);
+      }
       els.detailMainImage.src = resolvedUrl;
       els.detailMainImage.alt = `${recipe.title} - עמוד ${state.currentImageIndex + 1}`;
 
@@ -1104,9 +1881,11 @@
         els.detailThumbsStrip.classList.remove("hidden");
         els.detailThumbsStrip.innerHTML = images
           .map((imgPath, idx) => {
+            const thumbDeg = getImageRotation(imgPath);
+            const thumbStyle = thumbDeg ? ` style="transform: rotate(${thumbDeg}deg);"` : "";
             return `
               <div class="detail-thumb-item ${idx === state.currentImageIndex ? "active" : ""}" data-page-idx="${idx}">
-                <img src="${escapeHtml(resolveAssetUrl(imgPath))}" alt="עמוד ${idx + 1}" />
+                <img src="${escapeHtml(resolveAssetUrl(imgPath))}" alt="עמוד ${idx + 1}"${thumbStyle} />
               </div>
             `;
           })
@@ -1268,7 +2047,11 @@
   }
 
   function applyLightboxZoom() {
-    els.lightboxImg.style.transform = `scale(${state.lightboxZoom})`;
+    const item = state.lightboxImages[state.lightboxIndex];
+    const deg = item ? getImageRotation(item.rawPath) : 0;
+    els.lightboxImg.style.transform = deg
+      ? `scale(${state.lightboxZoom}) rotate(${deg}deg)`
+      : `scale(${state.lightboxZoom})`;
     els.lbZoomResetBtn.textContent = `${Math.round(state.lightboxZoom * 100)}%`;
   }
 
@@ -1328,7 +2111,9 @@
   function renderFormUploadedImagesPills() {
     els.formUploadedImagesList.innerHTML = state.formUploadedImages
       .map((imgPath, idx) => {
-        const name = imgPath.split("/").pop();
+        const name = String(imgPath).startsWith("data:")
+          ? `תמונה שהועלתה (${idx + 1})`
+          : imgPath.split("/").pop();
         return `
           <span class="uploaded-pill">
             <span>📷 ${escapeHtml(name)}</span>
@@ -1339,9 +2124,74 @@
       .join("");
   }
 
+  function compressImageToJpegDataUrl(file, maxDim = 1200, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("שגיאה בקריאת הקובץ"));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("קובץ תמונה לא תקין"));
+        img.onload = () => {
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) {
+              h = Math.round((h * maxDim) / w);
+              w = maxDim;
+            } else {
+              w = Math.round((w * maxDim) / h);
+              h = maxDim;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   async function handleFileUploadChange(e) {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
+
+    if (!state.isLocalServer) {
+      els.uploadStatusText.textContent = "מעבד תמונה...";
+      try {
+        const compressedDataUrl = await compressImageToJpegDataUrl(file, 1200, 0.82);
+        const token = getGhToken();
+        if (token) {
+          els.uploadStatusText.textContent = "מעלה תמונה ל-GitHub...";
+          const base64Body = compressedDataUrl.split(",")[1];
+          const safeBase =
+            (file.name || "recipe").replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40) ||
+            "recipe";
+          const fileName = `${Date.now()}_${safeBase}.jpg`;
+          const repoPath = `public/recipe-images/uploads/${fileName}`;
+          await githubPutFile(repoPath, base64Body, `העלאת תמונת מתכון: ${fileName}`);
+          state.formUploadedImages.push(`/recipe-images/uploads/${fileName}`);
+          renderFormUploadedImagesPills();
+          els.uploadStatusText.textContent = "התמונה הועלתה לענן ✓";
+        } else {
+          state.formUploadedImages.push(compressedDataUrl);
+          renderFormUploadedImagesPills();
+          els.uploadStatusText.textContent = "התמונה נשמרה בדפדפן ✓";
+        }
+      } catch (err) {
+        console.error("Cloud/offline upload failed:", err);
+        els.uploadStatusText.textContent = "שגיאה בהעלאת התמונה: " + err.message;
+      } finally {
+        e.target.value = "";
+      }
+      return;
+    }
 
     els.uploadStatusText.textContent = "מעלה תמונה לשרת...";
     try {
@@ -1368,6 +2218,8 @@
     } catch (err) {
       console.error("Upload failed:", err);
       els.uploadStatusText.textContent = "שגיאה בהעלאת התמונה";
+    } finally {
+      e.target.value = "";
     }
   }
 
@@ -1401,8 +2253,78 @@
       originalImages: state.formUploadedImages,
     };
 
+    const isEdit = Boolean(state.editingRecipeId);
+
+    if (!state.isLocalServer) {
+      try {
+        let savedRecipe;
+        if (isEdit) {
+          const existing = state.recipes.find((r) => String(r.id) === String(state.editingRecipeId));
+          savedRecipe = {
+            ...(existing || {}),
+            ...payload,
+            id: String(state.editingRecipeId),
+            updatedAt: new Date().toISOString(),
+          };
+          const idx = state.recipes.findIndex((r) => String(r.id) === String(savedRecipe.id));
+          if (idx !== -1) state.recipes[idx] = savedRecipe;
+
+          const localEdits = loadJsonStorage(STORAGE_EDITS_KEY, {});
+          localEdits[savedRecipe.id] = savedRecipe;
+          saveJsonStorage(STORAGE_EDITS_KEY, localEdits);
+
+          const localAdded = loadJsonStorage(STORAGE_ADDED_KEY, []);
+          const addedIdx = localAdded.findIndex((r) => String(r.id) === String(savedRecipe.id));
+          if (addedIdx !== -1) {
+            localAdded[addedIdx] = savedRecipe;
+            saveJsonStorage(STORAGE_ADDED_KEY, localAdded);
+          }
+        } else {
+          savedRecipe = {
+            id: `web-${Date.now()}`,
+            ...payload,
+            sourceType: "manual",
+            courseFolder: "",
+            isPdf: false,
+            originalPdf: null,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+          state.recipes.unshift(savedRecipe);
+          const localAdded = loadJsonStorage(STORAGE_ADDED_KEY, []);
+          localAdded.unshift(savedRecipe);
+          saveJsonStorage(STORAGE_ADDED_KEY, localAdded);
+        }
+
+        closeRecipeFormModal();
+        renderAll();
+        openRecipeDetail(savedRecipe.id);
+
+        if (getGhToken()) {
+          showToast("שומר מתכון לענן (GitHub)...");
+          await syncRecipesJsonToGitHub(
+            isEdit ? `עדכון מתכון: ${savedRecipe.title}` : `הוספת מתכון חדש: ${savedRecipe.title}`
+          );
+          showToast(
+            isEdit
+              ? "המתכון עודכן ונשמר גם ב-GitHub לכל המשפחה ✓"
+              : "המתכון נוסף ונשמר גם ב-GitHub לכל המשפחה ✓"
+          );
+        } else {
+          showToast(
+            isEdit
+              ? "המתכון עודכן ונשמר בדפדפן ✓ (לחץ על 'שמירה בענן' לסנכרון)"
+              : "המתכון החדש נשמר בדפדפן ✓ (לחץ על 'שמירה בענן' לסנכרון)"
+          );
+        }
+      } catch (err) {
+        console.error("Static save/sync error:", err);
+        showToast("שמירה מקומית בוצעה, אך הסנכרון ל-GitHub נכשל: " + err.message);
+      }
+      return;
+    }
+
     try {
-      const isEdit = Boolean(state.editingRecipeId);
       const url = isEdit
         ? `/api/recipes/${encodeURIComponent(state.editingRecipeId)}`
         : "/api/recipes";
@@ -1451,29 +2373,278 @@
     }
   }
 
-  function resetAllFilters() {
+  function resetAllFilters(targetScreen = null) {
     state.activeCategoryId = "all";
     state.searchQuery = "";
     state.kashrutFilter = "all";
     state.sourceFilter = "all";
     els.searchInput.value = "";
     els.clearSearchBtn.classList.add("hidden");
+    if (els.homeSearchInput) {
+      els.homeSearchInput.value = "";
+    }
 
     document.querySelectorAll("#kashrutFilterGroup .filter-pill").forEach((b) => {
       b.classList.toggle("active", b.dataset.kashrut === "all");
     });
+    if (els.homeKashrutGroup) {
+      els.homeKashrutGroup.querySelectorAll(".filter-pill").forEach((b) => {
+        b.classList.toggle("active", b.dataset.kashrut === "all");
+      });
+    }
     document.querySelectorAll("#sourceFilterGroup .filter-pill").forEach((b) => {
       b.classList.toggle("active", b.dataset.source === "all");
     });
     document.querySelectorAll(".quick-tag").forEach((b) => b.classList.remove("active"));
 
+    if (targetScreen === "home" || targetScreen === "browse") {
+      setViewScreen(targetScreen);
+    }
     renderCategoryNav();
+    renderHomeCategoriesGrid();
     renderMainContent();
   }
 
   function bindEvents() {
-    // Brand Home click
-    els.brandHomeBtn.addEventListener("click", resetAllFilters);
+    // Brand Home & Back to Home clicks
+    els.brandHomeBtn.addEventListener("click", () => resetAllFilters("home"));
+    if (els.backToHomeBtn) {
+      els.backToHomeBtn.addEventListener("click", () => resetAllFilters("home"));
+    }
+
+    // Header Favorites Shortcut
+    if (els.headerFavsBtn) {
+      els.headerFavsBtn.addEventListener("click", () => {
+        state.activeCategoryId = "favorites";
+        setViewScreen("browse");
+        renderCategoryNav();
+        renderMainContent();
+      });
+    }
+
+    // Concept 3 Home Landing Interactions
+    if (els.homeBrowseAllBtn) {
+      els.homeBrowseAllBtn.addEventListener("click", () => {
+        state.activeCategoryId = "all";
+        setViewScreen("browse");
+        renderCategoryNav();
+        renderMainContent();
+      });
+    }
+
+    if (els.homeCategoriesGrid) {
+      els.homeCategoriesGrid.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-home-cat]");
+        if (!btn) return;
+        state.activeCategoryId = btn.dataset.homeCat;
+        setViewScreen("browse");
+        renderCategoryNav();
+        renderMainContent();
+      });
+    }
+
+    if (els.homeRecentlyViewedList) {
+      els.homeRecentlyViewedList.addEventListener("click", (e) => {
+        const chip = e.target.closest("[data-recent-id]");
+        if (!chip) return;
+        openRecipeDetail(chip.dataset.recentId);
+      });
+    }
+
+    if (els.homeKashrutGroup) {
+      els.homeKashrutGroup.addEventListener("click", (e) => {
+        const btn = e.target.closest(".filter-pill");
+        if (!btn) return;
+        state.kashrutFilter = btn.dataset.kashrut;
+        els.homeKashrutGroup.querySelectorAll(".filter-pill").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+        if (els.kashrutFilterGroup) {
+          els.kashrutFilterGroup.querySelectorAll(".filter-pill").forEach((b) => {
+            b.classList.toggle("active", b.dataset.kashrut === state.kashrutFilter);
+          });
+        }
+        renderHomeCategoriesGrid();
+        renderMainContent();
+      });
+    }
+
+    if (els.homeSearchInput) {
+      const handleHomeSearchTrigger = (focusBrowseInput) => {
+        const q = els.homeSearchInput.value;
+        state.searchQuery = q;
+        els.searchInput.value = q;
+        els.clearSearchBtn.classList.toggle("hidden", !q);
+        if (q.trim().length > 0 || focusBrowseInput) {
+          state.activeCategoryId = "all";
+          setViewScreen("browse");
+          renderCategoryNav();
+          renderMainContent();
+          if (focusBrowseInput && els.searchInput) {
+            els.searchInput.focus();
+            const len = els.searchInput.value.length;
+            els.searchInput.setSelectionRange(len, len);
+          }
+        }
+      };
+
+      els.homeSearchInput.addEventListener("input", () => {
+        if (els.homeSearchInput.value.trim().length > 0) {
+          handleHomeSearchTrigger(true);
+        }
+      });
+
+      els.homeSearchInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          handleHomeSearchTrigger(true);
+        }
+      });
+    }
+
+    // Cloud Sync Modal Controls
+    const closeCloudSyncModal = () => {
+      if (!els.cloudSyncModal) return;
+      els.cloudSyncModal.classList.add("hidden");
+      if (
+        els.recipeDetailModal.classList.contains("hidden") &&
+        els.recipeFormModal.classList.contains("hidden")
+      ) {
+        document.body.classList.remove("modal-open");
+      }
+    };
+
+    if (els.cloudSyncBtn && els.cloudSyncModal) {
+      els.cloudSyncBtn.addEventListener("click", () => {
+        updateCloudSyncBadge();
+        if (els.ghTokenInput) {
+          els.ghTokenInput.value = getGhToken();
+        }
+        els.cloudSyncModal.classList.remove("hidden");
+        document.body.classList.add("modal-open");
+      });
+      els.cloudSyncModal.addEventListener("click", (e) => {
+        if (e.target === els.cloudSyncModal) closeCloudSyncModal();
+      });
+    }
+
+    if (els.closeCloudSyncModalBtn) {
+      els.closeCloudSyncModalBtn.addEventListener("click", closeCloudSyncModal);
+    }
+
+    if (els.saveGhTokenBtn) {
+      els.saveGhTokenBtn.addEventListener("click", async () => {
+        const token = (els.ghTokenInput ? els.ghTokenInput.value : "").trim();
+        if (!token) {
+          showToast("נא להדביק מפתח גישה (GitHub Token)");
+          return;
+        }
+        els.saveGhTokenBtn.disabled = true;
+        els.saveGhTokenBtn.textContent = "בודק חיבור...";
+        try {
+          const res = await fetch(`https://api.github.com/repos/${GH_REPO_OWNER}/${GH_REPO_NAME}`, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: "application/vnd.github+json",
+            },
+          });
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+          const repoData = await res.json();
+          if (repoData.permissions && repoData.permissions.push === false) {
+            throw new Error("למפתח אין הרשאת כתיבה לריפוזיטורי");
+          }
+          setGhToken(token);
+          updateCloudSyncBadge();
+          showToast("החיבור ל-GitHub אומת ונשמר ✓ מעכשיו שינויים יעלו לענן");
+        } catch (err) {
+          showToast("אימות המפתח נכשל: " + err.message);
+        } finally {
+          els.saveGhTokenBtn.disabled = false;
+          els.saveGhTokenBtn.textContent = "שמור וודא חיבור";
+        }
+      });
+    }
+
+    if (els.clearGhTokenBtn) {
+      els.clearGhTokenBtn.addEventListener("click", () => {
+        setGhToken("");
+        if (els.ghTokenInput) els.ghTokenInput.value = "";
+        updateCloudSyncBadge();
+        showToast("החיבור לענן נותק מהדפדפן");
+      });
+    }
+
+    if (els.exportRecipesJsonBtn) {
+      els.exportRecipesJsonBtn.addEventListener("click", () => {
+        try {
+          const payload = {
+            recipes: state.recipes,
+            courseGallery: state.courseGallery,
+            exportedAt: new Date().toISOString(),
+          };
+          const blob = new Blob([JSON.stringify(payload, null, 2)], {
+            type: "application/json;charset=utf-8",
+          });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "recipes.json";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
+          showToast("קובץ recipes.json הורד בהצלחה ✓");
+        } catch (err) {
+          showToast("שגיאה בייצוא הקובץ");
+        }
+      });
+    }
+
+    // View Mode Toggle (Grid / List)
+    if (els.viewGridBtn) {
+      els.viewGridBtn.addEventListener("click", () => applyViewMode("grid"));
+    }
+    if (els.viewListBtn) {
+      els.viewListBtn.addEventListener("click", () => applyViewMode("list"));
+    }
+
+    // Recently Viewed Bar clicks
+    if (els.recentlyViewedList) {
+      els.recentlyViewedList.addEventListener("click", (e) => {
+        const chip = e.target.closest("[data-recent-id]");
+        if (chip) openRecipeDetail(chip.dataset.recentId);
+      });
+    }
+
+    // Mobile Tabs & Media Pane Toggle inside Detail Page
+    if (els.detailMobileTabs) {
+      els.detailMobileTabs.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-pane]");
+        if (btn) setMobileActivePane(btn.dataset.pane);
+      });
+    }
+    if (els.toggleMediaPaneBtn) {
+      els.toggleMediaPaneBtn.addEventListener("click", () => {
+        state.mediaCollapsed = !state.mediaCollapsed;
+        els.detailHybridGrid.classList.toggle("media-collapsed", state.mediaCollapsed);
+        els.toggleMediaPaneBtn.classList.toggle("active", !state.mediaCollapsed);
+        if (els.toggleMediaPaneLabel) {
+          els.toggleMediaPaneLabel.textContent = state.mediaCollapsed ? "הצג צילום מקורי" : "הסתר צילום מקורי";
+        }
+      });
+    }
+
+    // Floating Scroll-to-Top button
+    if (els.scrollTopBtn) {
+      window.addEventListener("scroll", () => {
+        els.scrollTopBtn.classList.toggle("hidden", window.scrollY < 420);
+      });
+      els.scrollTopBtn.addEventListener("click", () => {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    }
 
     // Random Recipe button
     els.randomRecipeBtn.addEventListener("click", () => {
@@ -1534,6 +2705,12 @@
       els.kashrutFilterGroup.querySelectorAll(".filter-pill").forEach((b) => {
         b.classList.toggle("active", b === btn);
       });
+      if (els.homeKashrutGroup) {
+        els.homeKashrutGroup.querySelectorAll(".filter-pill").forEach((b) => {
+          b.classList.toggle("active", b.dataset.kashrut === state.kashrutFilter);
+        });
+      }
+      renderHomeCategoriesGrid();
       renderMainContent();
     });
 
@@ -1564,8 +2741,8 @@
     });
 
     // Reset Filters
-    els.resetFiltersBtn.addEventListener("click", resetAllFilters);
-    els.emptyResetBtn.addEventListener("click", resetAllFilters);
+    els.resetFiltersBtn.addEventListener("click", () => resetAllFilters("browse"));
+    els.emptyResetBtn.addEventListener("click", () => resetAllFilters("browse"));
 
     // Recipe Cards Grid Click (delegated)
     els.recipesGrid.addEventListener("click", (e) => {
@@ -1787,6 +2964,14 @@
       if (e.key === "Escape") {
         if (!els.lightboxModal.classList.contains("hidden")) {
           closeLightbox();
+        } else if (els.cloudSyncModal && !els.cloudSyncModal.classList.contains("hidden")) {
+          els.cloudSyncModal.classList.add("hidden");
+          if (
+            els.recipeDetailModal.classList.contains("hidden") &&
+            els.recipeFormModal.classList.contains("hidden")
+          ) {
+            document.body.classList.remove("modal-open");
+          }
         } else if (!els.recipeFormModal.classList.contains("hidden")) {
           closeRecipeFormModal();
         } else if (!els.recipeDetailModal.classList.contains("hidden")) {
@@ -1798,6 +2983,7 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     cacheElements();
+    updateCloudSyncBadge();
     bindEvents();
     fetchRecipesData(false);
   });

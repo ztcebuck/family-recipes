@@ -40,13 +40,21 @@
       </div>
 
       <div class="header-actions">
+        <button type="button" class="btn btn-secondary" id="headerFavsBtn" title="הצג מתכונים מועדפים">
+          <span>⭐</span>
+          <span>מועדפים</span>
+        </button>
         <button type="button" class="btn btn-secondary" id="randomRecipeBtn" title="בחר מתכון אקראי מתוך הרשימה">
           <span>🎲</span>
-          <span>מתכון בהפתעה</span>
+          <span class="hide-mobile">הפתעה</span>
         </button>
         <button type="button" class="btn btn-ghost" id="refreshDataBtn" title="רענן מתכונים מהשרת">
           <span>🔄</span>
           <span class="hide-mobile">רענן</span>
+        </button>
+        <button type="button" class="btn btn-ghost" id="cloudSyncBtn" title="הגדרות שמירה בענן וגיבוי">
+          <span>☁️</span>
+          <span class="hide-mobile" id="cloudSyncBtnLabel">שמירה בענן</span>
         </button>
         <button type="button" class="btn btn-primary" id="addNewRecipeBtn">
           <span>＋</span>
@@ -56,20 +64,75 @@
     </div>
   </header>
 
+  <!-- ====================================================================== -->
+  <!-- CONCEPT 3 CLEAN HOMEPAGE: CENTERED SEARCH HERO + CATEGORY TILES       -->
+  <!-- ====================================================================== -->
+  <section class="home-landing-view" id="homeLandingView" aria-label="דף הבית">
+    <div class="home-search-hero">
+      <h2 class="home-hero-title">מה מכינים היום?</h2>
+      <div class="home-search-wrap">
+        <span class="home-search-icon" aria-hidden="true">🔍</span>
+        <input
+          type="search"
+          id="homeSearchInput"
+          class="home-search-input"
+          placeholder="חפשו מתכון, מצרך (שוקולד, סלמון, שמרים, בצק...) או מילת מפתח"
+          autocomplete="off"
+        />
+      </div>
+      <div class="home-kashrut-row" id="homeKashrutGroup" role="group" aria-label="סינון לפי כשרות">
+        <button type="button" class="filter-pill active" data-kashrut="all">הכל</button>
+        <button type="button" class="filter-pill pill-parve" data-kashrut="פרווה">🌿 פרווה</button>
+        <button type="button" class="filter-pill pill-dairy" data-kashrut="חלבי">🧀 חלבי</button>
+        <button type="button" class="filter-pill pill-meat" data-kashrut="בשרי">🥩 בשרי</button>
+        <button type="button" class="filter-pill pill-pesach" data-kashrut="פסח">🍷 פסח</button>
+      </div>
+    </div>
+
+    <div class="home-content-container">
+      <!-- Compact Recently Viewed Strip on Home -->
+      <div class="recently-viewed-bar home-recent-bar hidden" id="homeRecentlyViewedBar" aria-label="מתכונים שנצפו לאחרונה">
+        <span class="recently-viewed-label">🕒 נצפו לאחרונה:</span>
+        <div class="recently-viewed-list" id="homeRecentlyViewedList"></div>
+      </div>
+
+      <!-- Pastel Category Bento Grid -->
+      <div class="home-categories-grid" id="homeCategoriesGrid">
+        <!-- Populated dynamically by app.js -->
+      </div>
+
+      <div class="home-browse-all-wrap">
+        <button type="button" class="home-browse-all-btn" id="homeBrowseAllBtn">
+          או צפו בכל <span id="homeTotalRecipesNum">474</span> המתכונים ברשימה אחת ←
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================================================================== -->
+  <!-- BROWSE & RESULTS WORKSPACE (Shown when searching or inside a category) -->
+  <!-- ====================================================================== -->
+  <div class="browse-workspace-view hidden" id="browseWorkspaceView">
   <!-- Search & Quick Filter Controls -->
   <section class="search-toolbar" aria-label="חיפוש וסינון מתכונים">
     <div class="search-toolbar-inner">
-      <!-- Search Box -->
-      <div class="search-input-wrap">
-        <span class="search-icon" aria-hidden="true">🔍</span>
-        <input
-          type="search"
-          id="searchInput"
-          class="search-input"
-          placeholder="חיפוש מהיר לפי שם מתכון, מצרך (שוקולד, סלמון, חצילים, שמרים...) או מילת מפתח..."
-          autocomplete="off"
-        />
-        <button type="button" id="clearSearchBtn" class="clear-search-btn hidden" aria-label="נקה חיפוש">✕</button>
+      <div class="browse-search-top-row">
+        <button type="button" class="btn btn-back" id="backToHomeBtn">
+          <span>→</span>
+          <span>חזרה לדף הבית</span>
+        </button>
+        <!-- Search Box -->
+        <div class="search-input-wrap">
+          <span class="search-icon" aria-hidden="true">🔍</span>
+          <input
+            type="search"
+            id="searchInput"
+            class="search-input"
+            placeholder="חיפוש מהיר לפי שם מתכון, מצרך (שוקולד, סלמון, חצילים, שמרים...) או מילת מפתח..."
+            autocomplete="off"
+          />
+          <button type="button" id="clearSearchBtn" class="clear-search-btn hidden" aria-label="נקה חיפוש">✕</button>
+        </div>
       </div>
 
       <!-- Quick Ingredient Suggestions -->
@@ -134,15 +197,27 @@
 
     <!-- Main Content Area -->
     <main class="content-main" id="mainContent">
+      <!-- Recently Viewed Strip -->
+      <div class="recently-viewed-bar hidden" id="recentlyViewedBar" aria-label="מתכונים שנצפו לאחרונה">
+        <span class="recently-viewed-label">🕒 נצפו לאחרונה:</span>
+        <div class="recently-viewed-list" id="recentlyViewedList"></div>
+      </div>
+
       <!-- Active Filter Bar -->
       <div class="results-header">
         <div class="results-title-area">
           <h2 class="results-heading" id="activeCategoryTitle">כל המתכונים</h2>
           <span class="results-count-badge" id="resultsCountBadge">0 מתכונים</span>
         </div>
-        <button type="button" id="resetFiltersBtn" class="btn btn-link hidden">
-          נקה את כל הסינונים ✕
-        </button>
+        <div class="results-actions-area">
+          <button type="button" id="resetFiltersBtn" class="btn btn-link hidden">
+            נקה את כל הסינונים ✕
+          </button>
+          <div class="view-toggle-group" role="group" aria-label="מצב תצוגה">
+            <button type="button" class="view-toggle-btn active" id="viewGridBtn" data-view="grid" title="תצוגת כרטיסים">⊞ כרטיסים</button>
+            <button type="button" class="view-toggle-btn" id="viewListBtn" data-view="list" title="תצוגת רשימה קומפקטית">☰ רשימה</button>
+          </div>
+        </div>
       </div>
 
       <!-- Recipes Grid View -->
@@ -172,11 +247,12 @@
       </div>
     </main>
   </div>
+  </div><!-- /#browseWorkspaceView -->
 
   <!-- ====================================================================== -->
-  <!-- HYBRID RECIPE DETAIL MODAL (Extracted Text + Original Scan + Kitchen Mode) -->
+  <!-- FULL-PAGE RECIPE DETAIL OVERLAY (Non-Scrolling Side-by-Side Workspace) -->
   <!-- ====================================================================== -->
-  <div class="modal-backdrop hidden" id="recipeDetailModal" role="dialog" aria-modal="true" aria-labelledby="detailRecipeTitle">
+  <div class="modal-backdrop recipe-page-overlay hidden" id="recipeDetailModal" role="dialog" aria-modal="true" aria-labelledby="detailRecipeTitle">
     <div class="recipe-modal-card" id="recipeModalCard">
       <!-- Top Sticky Action Bar -->
       <div class="detail-topbar">
@@ -189,6 +265,11 @@
           <button type="button" class="btn btn-kitchen" id="toggleKitchenModeBtn" title="הגדל כתב ומנע כיבוי מסך בזמן הבישול">
             <span>👨‍🍳</span>
             <span id="kitchenModeBtnLabel">מצב מטבח</span>
+          </button>
+
+          <button type="button" class="btn btn-secondary hidden" id="toggleMediaPaneBtn" title="הצג או הסתר את צילום המתכון המקורי">
+            <span>📷</span>
+            <span id="toggleMediaPaneLabel">צילום מקורי</span>
           </button>
 
           <button type="button" class="btn btn-fav-toggle" id="detailFavBtn" title="שמור במועדפים">
@@ -219,18 +300,26 @@
         <button type="button" class="btn-kitchen-exit" id="exitKitchenModeBtn">יציאה ממצב מטבח ✕</button>
       </div>
 
-      <!-- Recipe Header Metadata -->
+      <!-- Compact Recipe Header Strip -->
       <div class="detail-hero">
-        <div class="detail-badges" id="detailBadges"></div>
-        <h2 class="detail-title" id="detailRecipeTitle">שם המתכון</h2>
+        <div class="detail-hero-main">
+          <h2 class="detail-title" id="detailRecipeTitle">שם המתכון</h2>
+          <div class="detail-badges" id="detailBadges"></div>
+        </div>
         <div class="detail-meta-row" id="detailMetaRow"></div>
       </div>
 
-      <!-- Hybrid 2-Column Body: Right = Structured Text & Multiplier | Left = Original Image / PDF Scan -->
-      <div class="detail-hybrid-grid" id="detailHybridGrid">
-        <!-- Extracted Text Column -->
-        <div class="detail-text-col">
-          <!-- Ingredients Card with Multiplier -->
+      <!-- Mobile Quick Section Tabs (<= 900px) -->
+      <div class="detail-mobile-tabs" id="detailMobileTabs" role="tablist" aria-label="מעבר בין חלקי המתכון">
+        <button type="button" class="mobile-tab-btn active" data-pane="ingredients">🧺 מצרכים</button>
+        <button type="button" class="mobile-tab-btn" data-pane="steps">👩‍🍳 אופן ההכנה</button>
+        <button type="button" class="mobile-tab-btn" id="mobileMediaTabBtn" data-pane="media">📷 צילום מקורי</button>
+      </div>
+
+      <!-- Multi-Pane Non-Scrolling Workspace: Ingredients | Steps & Notes | Original Scan/PDF -->
+      <div class="detail-hybrid-grid no-media" id="detailHybridGrid">
+        <!-- Pane 1: Ingredients with Multiplier -->
+        <div class="detail-pane detail-ingredients-pane mobile-active" id="detailIngredientsPane">
           <section class="detail-section ingredients-section" id="detailIngredientsSection">
             <div class="section-header-row">
               <h3 class="section-title">🧺 מצרכים</h3>
@@ -251,8 +340,10 @@
 
             <ul class="ingredients-checklist" id="detailIngredientsList"></ul>
           </section>
+        </div>
 
-          <!-- Preparation Steps Card -->
+        <!-- Pane 2: Preparation Steps, Notes & Raw Text -->
+        <div class="detail-pane detail-steps-pane" id="detailStepsPane">
           <section class="detail-section steps-section" id="detailStepsSection">
             <div class="section-header-row">
               <h3 class="section-title">👩‍🍳 אופן ההכנה</h3>
@@ -276,8 +367,8 @@
           </section>
         </div>
 
-        <!-- Original Image / Scan / PDF Column -->
-        <div class="detail-media-col" id="detailMediaCol">
+        <!-- Pane 3: Original Image / Scan / PDF Column -->
+        <div class="detail-pane detail-media-col" id="detailMediaCol">
           <div class="media-sticky-card">
             <div class="media-card-header">
               <h3 class="section-title" id="mediaSectionTitle">📷 צילום / קובץ המתכון המקורי</h3>
@@ -478,6 +569,36 @@
       </form>
     </div>
   </div>
+
+  <!-- ====================================================================== -->
+  <!-- CLOUD SYNC & GITHUB PUBLISH SETTINGS MODAL                             -->
+  <!-- ====================================================================== -->
+  <div class="modal-backdrop hidden" id="cloudSyncModal" role="dialog" aria-modal="true" aria-labelledby="cloudSyncModalTitle">
+    <div class="form-modal-card cloud-sync-card">
+      <div class="form-modal-header">
+        <h2 id="cloudSyncModalTitle">☁️ שמירה בענן ועדכון לכל המשפחה</h2>
+        <button type="button" class="btn-icon-close" id="closeCloudSyncModalBtn" aria-label="סגור">✕</button>
+      </div>
+      <div class="cloud-sync-body">
+        <div class="cloud-status-box" id="cloudSyncStatusBox"></div>
+        <p class="cloud-sync-desc">
+          כל עריכה, הוספת מתכון או סיבוב תמונה נשמרים מיד בדפדפן שלך. אם תרצה ששינויים מהאתר יישמרו אוטומטית גם לכולם ב-GitHub (לכל טלפון במשפחה), הזן פעם אחת מפתח גישה (GitHub Token) של המאגר:
+        </p>
+        <div class="form-field">
+          <label for="ghTokenInput">GitHub Personal Access Token (נשמר רק במכשיר שלך)</label>
+          <input type="password" id="ghTokenInput" placeholder="github_pat_... או ghp_..." autocomplete="off" />
+        </div>
+        <div class="cloud-sync-actions">
+          <button type="button" class="btn btn-primary" id="saveGhTokenBtn">💾 שמור ובדוק חיבור</button>
+          <button type="button" class="btn btn-ghost" id="clearGhTokenBtn">🗑️ נתק חיבור</button>
+          <button type="button" class="btn btn-secondary" id="exportRecipesJsonBtn">⬇️ הורד קובץ גיבוי (JSON)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Back To Top Button -->
+  <button type="button" id="scrollTopBtn" class="scroll-top-btn hidden" aria-label="חזרה למעלה" title="חזרה לראש הדף">↑</button>
 
   <!-- Toast Notification Container -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
