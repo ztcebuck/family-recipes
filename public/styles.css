@@ -90,11 +90,24 @@ body.static-cloud-mode #refreshDataBtn {
   display: none !important;
 }
 
-body:not(.static-cloud-mode) #cloudSyncBtn {
+body:not(.static-cloud-mode) #cloudSyncBtn,
+body:not(.static-cloud-mode) #detailCloudSyncBtn {
   display: none !important;
 }
 
-#cloudSyncBtn.cloud-connected {
+.btn-cloud-sync {
+  background: #fff7ed;
+  border: 1.5px solid #fdba74;
+  color: #9a3412;
+  font-weight: 700;
+}
+
+.btn-cloud-sync:hover {
+  background: #ffedd5;
+  border-color: #f97316;
+}
+
+.btn-cloud-sync.cloud-connected {
   background: #dcfce7;
   border-color: #86efac;
   color: #166534;
@@ -2401,6 +2414,30 @@ mark.search-highlight {
   font-weight: 600;
   border-right: 4px solid var(--accent-amber);
   animation: toastSlideIn 0.22s ease;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  max-width: min(92vw, 520px);
+}
+
+.toast-action-btn {
+  background: var(--accent-amber);
+  color: #231c18;
+  border: none;
+  border-radius: 999px;
+  padding: 0.3rem 0.75rem;
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.toast-action-btn:hover {
+  background: #fbbf24;
+  transform: translateY(-1px);
 }
 
 @keyframes toastSlideIn {
@@ -2415,6 +2452,10 @@ mark.search-highlight {
 }
 
 /* Cloud Sync Modal */
+#cloudSyncModal {
+  z-index: 160;
+}
+
 .cloud-sync-card {
   max-width: 560px;
 }

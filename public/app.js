@@ -100,6 +100,7 @@
     els.cloudSyncStatusBox = document.getElementById("cloudSyncStatusBox");
     els.ghTokenInput = document.getElementById("ghTokenInput");
     els.saveGhTokenBtn = document.getElementById("saveGhTokenBtn");
+    els.syncNowBtn = document.getElementById("syncNowBtn");
     els.clearGhTokenBtn = document.getElementById("clearGhTokenBtn");
     els.exportRecipesJsonBtn = document.getElementById("exportRecipesJsonBtn");
 
@@ -141,6 +142,8 @@
     els.detailFavBtn = document.getElementById("detailFavBtn");
     els.detailFavIcon = document.getElementById("detailFavIcon");
     els.editCurrentRecipeBtn = document.getElementById("editCurrentRecipeBtn");
+    els.detailCloudSyncBtn = document.getElementById("detailCloudSyncBtn");
+    els.detailCloudSyncLabel = document.getElementById("detailCloudSyncLabel");
     els.shareWhatsappBtn = document.getElementById("shareWhatsappBtn");
     els.printRecipeBtn = document.getElementById("printRecipeBtn");
 
@@ -263,17 +266,34 @@
     return queryPart ? `${encodedPath}?${queryPart}` : encodedPath;
   }
 
-  function showToast(message) {
+  function showToast(message, options = {}) {
     if (!els.toastContainer) return;
     const toast = document.createElement("div");
     toast.className = "toast";
-    toast.textContent = message;
+
+    const msgSpan = document.createElement("span");
+    msgSpan.textContent = message;
+    toast.appendChild(msgSpan);
+
+    if (options && options.actionLabel && typeof options.onAction === "function") {
+      const actionBtn = document.createElement("button");
+      actionBtn.type = "button";
+      actionBtn.className = "toast-action-btn";
+      actionBtn.textContent = options.actionLabel;
+      actionBtn.addEventListener("click", () => {
+        options.onAction();
+        toast.remove();
+      });
+      toast.appendChild(actionBtn);
+    }
+
     els.toastContainer.appendChild(toast);
+    const duration = options.duration || (options && options.actionLabel ? 8000 : 3200);
     setTimeout(() => {
       toast.style.opacity = "0";
       toast.style.transition = "opacity 0.25s ease";
       setTimeout(() => toast.remove(), 260);
-    }, 3200);
+    }, duration);
   }
 
   function getCategoryMeta(categoryId, categoryName) {
@@ -827,19 +847,60 @@
     updateCloudSyncBadge();
   }
 
+  function countPendingLocalChanges() {
+    const edits = loadJsonStorage(STORAGE_EDITS_KEY, {});
+    const added = loadJsonStorage(STORAGE_ADDED_KEY, []);
+    const rots = loadJsonStorage(STORAGE_ROTATIONS_KEY, {});
+    const editCount = edits && typeof edits === "object" ? Object.keys(edits).length : 0;
+    const addedCount = Array.isArray(added) ? added.length : 0;
+    const rotCount =
+      rots && typeof rots === "object"
+        ? Object.values(rots).filter((v) => Number(v) && Number(v) % 360 !== 0).length
+        : 0;
+    return editCount + addedCount + rotCount;
+  }
+
+  function openCloudSyncModal() {
+    if (!els.cloudSyncModal) return;
+    updateCloudSyncBadge();
+    if (els.ghTokenInput) {
+      els.ghTokenInput.value = getGhToken();
+    }
+    els.cloudSyncModal.classList.remove("hidden");
+    document.body.classList.add("modal-open");
+  }
+
   function updateCloudSyncBadge() {
     const hasToken = Boolean(getGhToken());
+    const pending = countPendingLocalChanges();
+
     if (els.cloudSyncBtn) {
       els.cloudSyncBtn.classList.toggle("cloud-connected", hasToken);
     }
     if (els.cloudSyncBtnLabel) {
       els.cloudSyncBtnLabel.textContent = hasToken ? "מחובר לענן ✓" : "שמירה בענן";
     }
+    if (els.detailCloudSyncBtn) {
+      els.detailCloudSyncBtn.classList.toggle("cloud-connected", hasToken);
+    }
+    if (els.detailCloudSyncLabel) {
+      els.detailCloudSyncLabel.textContent = hasToken ? "מחובר לענן ✓" : "שמירה בענן";
+    }
+    if (els.syncNowBtn) {
+      els.syncNowBtn.classList.toggle("hidden", !hasToken);
+    }
     if (els.cloudSyncStatusBox) {
       els.cloudSyncStatusBox.classList.toggle("connected", hasToken);
-      els.cloudSyncStatusBox.textContent = hasToken
-        ? "✓ מפתח גישה מחובר — כל עריכה, הוספת מתכון או סיבוב תמונה יישמרו אוטומטית לכל המשפחה ב-GitHub."
-        : "מצב שמירה מקומית בדפדפן: כל עריכה וסיבוב נשמרים מיד במכשיר זה. לחיבור ענן קבוע הזינו מפתח גישה למטה.";
+      if (hasToken) {
+        els.cloudSyncStatusBox.textContent =
+          "✓ מפתח גישה מחובר — כל עריכה, הוספת מתכון או סיבוב תמונה יישמרו אוטומטית לכל המשפחה ב-GitHub.";
+      } else if (pending > 0) {
+        els.cloudSyncStatusBox.textContent =
+          `מצב שמירה מקומית בדפדפן: יש ${pending} שינויים שמורים במכשיר שמוכנים לסנכרון. לחיבור ענן קבוע הזינו מפתח גישה למטה.`;
+      } else {
+        els.cloudSyncStatusBox.textContent =
+          "מצב שמירה מקומית בדפדפן: כל עריכה וסיבוב נשמרים מיד במכשיר זה. לחיבור ענן קבוע הזינו מפתח גישה למטה.";
+      }
     }
   }
 
@@ -1159,7 +1220,11 @@
           showToast("התמונה סובבה במכשיר, אך השמירה בענן נכשלה: " + err.message);
         }
       } else {
-        showToast("התמונה סובבה ונשמרה במכשיר זה ✓");
+        showToast("התמונה סובבה ונשמרה במכשיר זה ✓", {
+          actionLabel: "☁️ שמירה בענן",
+          onAction: openCloudSyncModal,
+          duration: 8000,
+        });
       }
       return;
     }
@@ -2313,8 +2378,13 @@
         } else {
           showToast(
             isEdit
-              ? "המתכון עודכן ונשמר בדפדפן ✓ (לחץ על 'שמירה בענן' לסנכרון)"
-              : "המתכון החדש נשמר בדפדפן ✓ (לחץ על 'שמירה בענן' לסנכרון)"
+              ? "המתכון עודכן ונשמר בדפדפן ✓"
+              : "המתכון החדש נשמר בדפדפן ✓",
+            {
+              actionLabel: "☁️ שמירה בענן",
+              onAction: openCloudSyncModal,
+              duration: 8000,
+            }
           );
         }
       } catch (err) {
@@ -2515,17 +2585,14 @@
     };
 
     if (els.cloudSyncBtn && els.cloudSyncModal) {
-      els.cloudSyncBtn.addEventListener("click", () => {
-        updateCloudSyncBadge();
-        if (els.ghTokenInput) {
-          els.ghTokenInput.value = getGhToken();
-        }
-        els.cloudSyncModal.classList.remove("hidden");
-        document.body.classList.add("modal-open");
-      });
+      els.cloudSyncBtn.addEventListener("click", openCloudSyncModal);
       els.cloudSyncModal.addEventListener("click", (e) => {
         if (e.target === els.cloudSyncModal) closeCloudSyncModal();
       });
+    }
+
+    if (els.detailCloudSyncBtn) {
+      els.detailCloudSyncBtn.addEventListener("click", openCloudSyncModal);
     }
 
     if (els.closeCloudSyncModalBtn) {
@@ -2557,12 +2624,40 @@
           }
           setGhToken(token);
           updateCloudSyncBadge();
-          showToast("החיבור ל-GitHub אומת ונשמר ✓ מעכשיו שינויים יעלו לענן");
+          if (countPendingLocalChanges() > 0) {
+            els.saveGhTokenBtn.textContent = "מסנכרן שינויים...";
+            await syncRecipesJsonToGitHub("סנכרון שינויים מקומיים לענן");
+            showToast("החיבור אומת וכל השינויים המקומיים סונכרנו לענן ✓ (האתר יתעדכן תוך כדקה)", {
+              duration: 6000,
+            });
+          } else {
+            showToast("החיבור ל-GitHub אומת ונשמר ✓ מעכשיו שינויים יעלו לענן");
+          }
         } catch (err) {
           showToast("אימות המפתח נכשל: " + err.message);
         } finally {
           els.saveGhTokenBtn.disabled = false;
-          els.saveGhTokenBtn.textContent = "שמור וודא חיבור";
+          els.saveGhTokenBtn.textContent = "💾 שמור ובדוק חיבור";
+        }
+      });
+    }
+
+    if (els.syncNowBtn) {
+      els.syncNowBtn.addEventListener("click", async () => {
+        if (!getGhToken()) {
+          showToast("נא להזין ולשמור מפתח גישה קודם");
+          return;
+        }
+        els.syncNowBtn.disabled = true;
+        els.syncNowBtn.textContent = "מסנכרן לענן...";
+        try {
+          await syncRecipesJsonToGitHub("סנכרון שינויים לענן");
+          showToast("כל השינויים סונכרנו ל-GitHub ✓ (האתר יתעדכן תוך כדקה)", { duration: 6000 });
+        } catch (err) {
+          showToast("שגיאה בסנכרון: " + err.message);
+        } finally {
+          els.syncNowBtn.disabled = false;
+          els.syncNowBtn.textContent = "☁️ סנכרן שינויים לענן עכשיו";
         }
       });
     }

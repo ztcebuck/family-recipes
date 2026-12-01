@@ -52,9 +52,9 @@
           <span>🔄</span>
           <span class="hide-mobile">רענן</span>
         </button>
-        <button type="button" class="btn btn-ghost" id="cloudSyncBtn" title="הגדרות שמירה בענן וגיבוי">
+        <button type="button" class="btn btn-cloud-sync" id="cloudSyncBtn" title="הגדרות שמירה בענן וגיבוי">
           <span>☁️</span>
-          <span class="hide-mobile" id="cloudSyncBtnLabel">שמירה בענן</span>
+          <span id="cloudSyncBtnLabel">שמירה בענן</span>
         </button>
         <button type="button" class="btn btn-primary" id="addNewRecipeBtn">
           <span>＋</span>
@@ -280,6 +280,11 @@
           <button type="button" class="btn btn-secondary" id="editCurrentRecipeBtn">
             <span>✏️</span>
             <span>ערוך מתכון</span>
+          </button>
+
+          <button type="button" class="btn btn-cloud-sync" id="detailCloudSyncBtn" title="הגדרות שמירה בענן וסנכרון לכל המשפחה">
+            <span>☁️</span>
+            <span id="detailCloudSyncLabel">שמירה בענן</span>
           </button>
 
           <button type="button" class="btn btn-secondary" id="shareWhatsappBtn" title="העתק מתכון מעוצב לוואטסאפ">
@@ -590,6 +595,7 @@
         </div>
         <div class="cloud-sync-actions">
           <button type="button" class="btn btn-primary" id="saveGhTokenBtn">💾 שמור ובדוק חיבור</button>
+          <button type="button" class="btn btn-secondary hidden" id="syncNowBtn">☁️ סנכרן שינויים לענן עכשיו</button>
           <button type="button" class="btn btn-ghost" id="clearGhTokenBtn">🗑️ נתק חיבור</button>
           <button type="button" class="btn btn-secondary" id="exportRecipesJsonBtn">⬇️ הורד קובץ גיבוי (JSON)</button>
         </div>
