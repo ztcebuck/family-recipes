@@ -37,6 +37,7 @@
     courseGallery: [],
     imageRotations: {}, // cleanPath -> 0 | 90 | 180 | 270
     isLocalServer: true,
+    hasServerGeminiKey: false,
     viewScreen: "home", // 'home' | 'browse'
     viewMode: localStorage.getItem(STORAGE_VIEW_KEY) === "list" ? "list" : "grid",
     activeCategoryId: "all", // 'all' | 'favorites' | 'course-gallery' | category.id
@@ -65,6 +66,13 @@
     // Form Modal State
     editingRecipeId: null,
     formUploadedImages: [],
+
+    // AI Import State
+    aiSelectedImages: [], // array of { name, dataUrl }
+    aiExtractedRecipes: [],
+    aiActiveRecipeIdx: 0,
+    aiActiveTab: "image",
+    aiBusy: false,
   };
 
   // DOM Elements
@@ -217,6 +225,28 @@
     els.formImageUpload = document.getElementById("formImageUpload");
     els.uploadStatusText = document.getElementById("uploadStatusText");
     els.formUploadedImagesList = document.getElementById("formUploadedImagesList");
+
+    // AI Smart Import Panel inside Form Modal
+    els.aiImportPanel = document.getElementById("aiImportPanel");
+    els.aiKeyToggleBtn = document.getElementById("aiKeyToggleBtn");
+    els.aiKeyToggleLabel = document.getElementById("aiKeyToggleLabel");
+    els.aiKeyConfigBox = document.getElementById("aiKeyConfigBox");
+    els.geminiApiKeyInput = document.getElementById("geminiApiKeyInput");
+    els.saveGeminiKeyBtn = document.getElementById("saveGeminiKeyBtn");
+    els.clearGeminiKeyBtn = document.getElementById("clearGeminiKeyBtn");
+    els.aiTabImage = document.getElementById("aiTabImage");
+    els.aiTabUrl = document.getElementById("aiTabUrl");
+    els.aiTabText = document.getElementById("aiTabText");
+    els.aiDropzone = document.getElementById("aiDropzone");
+    els.aiImageInput = document.getElementById("aiImageInput");
+    els.aiSelectedImagesList = document.getElementById("aiSelectedImagesList");
+    els.runAiImageImportBtn = document.getElementById("runAiImageImportBtn");
+    els.aiUrlInput = document.getElementById("aiUrlInput");
+    els.runAiUrlImportBtn = document.getElementById("runAiUrlImportBtn");
+    els.aiRawTextInput = document.getElementById("aiRawTextInput");
+    els.runAiTextImportBtn = document.getElementById("runAiTextImportBtn");
+    els.aiImportStatus = document.getElementById("aiImportStatus");
+    els.aiMultiRecipePicker = document.getElementById("aiMultiRecipePicker");
 
     els.toastContainer = document.getElementById("toastContainer");
   }
@@ -914,6 +944,17 @@
     return btoa(binary);
   }
 
+  function decodeUtf8Base64Url(b64Url) {
+    let b64 = String(b64Url || "").trim().replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4 !== 0) b64 += "=";
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+
   async function githubPutFile(repoPath, base64Content, commitMessage) {
     const token = getGhToken();
     if (!token) throw new Error("No GitHub token configured");
@@ -1103,6 +1144,17 @@
       state.isLocalServer = Boolean(apiRes && apiRes.ok);
       document.body.classList.toggle("static-cloud-mode", !state.isLocalServer);
       updateCloudSyncBadge();
+      if (state.isLocalServer) {
+        fetch("/api/health", { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((h) => {
+            state.hasServerGeminiKey = Boolean(h && h.hasServerGeminiKey);
+            updateGeminiKeyUi();
+          })
+          .catch(() => {});
+      } else {
+        state.hasServerGeminiKey = false;
+      }
 
       let res = state.isLocalServer ? apiRes : null;
       if (!res) {
@@ -2124,10 +2176,381 @@
   // ADD / EDIT RECIPE MODAL
   // =========================================================================
 
+  // =========================================================================
+  // AI SMART RECIPE IMPORTER (Image / URL / Text)
+  // =========================================================================
+
+  function updateGeminiKeyUi() {
+    const importer = window.RecipeAiImporter;
+    const hasPersonalKey = Boolean(importer && importer.hasApiKey());
+    const isConnected = hasPersonalKey || Boolean(state.isLocalServer && state.hasServerGeminiKey);
+    if (els.aiKeyToggleBtn) {
+      els.aiKeyToggleBtn.classList.toggle("connected", isConnected);
+    }
+    if (els.aiKeyToggleLabel) {
+      if (hasPersonalKey) {
+        els.aiKeyToggleLabel.textContent = "Gemini מחובר ✓";
+      } else if (state.isLocalServer && state.hasServerGeminiKey) {
+        els.aiKeyToggleLabel.textContent = "Gemini מחובר בשרת ✓";
+      } else {
+        els.aiKeyToggleLabel.textContent = "הגדר מפתח AI";
+      }
+    }
+    if (els.geminiApiKeyInput && importer) {
+      els.geminiApiKeyInput.value = importer.getApiKey();
+    }
+  }
+
+  function setAiImportTab(tab) {
+    state.aiActiveTab = tab;
+    document.querySelectorAll(".ai-tab-btn").forEach((btn) => {
+      const isMatch = btn.dataset.aiTab === tab;
+      btn.classList.toggle("active", isMatch);
+      btn.setAttribute("aria-selected", isMatch ? "true" : "false");
+    });
+    if (els.aiTabImage) els.aiTabImage.classList.toggle("hidden", tab !== "image");
+    if (els.aiTabUrl) els.aiTabUrl.classList.toggle("hidden", tab !== "url");
+    if (els.aiTabText) els.aiTabText.classList.toggle("hidden", tab !== "text");
+  }
+
+  function setAiImportStatus(kind, message, switchToTab = null, switchBtnLabel = "") {
+    if (!els.aiImportStatus) return;
+    els.aiImportStatus.classList.remove("hidden", "loading", "success", "error");
+    els.aiImportStatus.innerHTML = "";
+    if (!kind || kind === "idle" || !message) {
+      els.aiImportStatus.classList.add("hidden");
+      return;
+    }
+
+    els.aiImportStatus.classList.add(kind);
+    const span = document.createElement("span");
+    span.textContent = message;
+    els.aiImportStatus.appendChild(span);
+
+    if (switchToTab && switchBtnLabel) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-secondary btn-sm";
+      btn.textContent = switchBtnLabel;
+      btn.addEventListener("click", () => {
+        setAiImportTab(switchToTab);
+        setAiImportStatus("idle", "");
+      });
+      els.aiImportStatus.appendChild(btn);
+    }
+  }
+
+  function renderAiSelectedImagesPreview() {
+    if (!els.aiSelectedImagesList) return;
+    if (!state.aiSelectedImages.length) {
+      els.aiSelectedImagesList.classList.add("hidden");
+      els.aiSelectedImagesList.innerHTML = "";
+      return;
+    }
+    els.aiSelectedImagesList.classList.remove("hidden");
+    els.aiSelectedImagesList.innerHTML = state.aiSelectedImages
+      .map(
+        (img, idx) => `
+          <div class="ai-preview-thumb" title="${escapeHtml(img.name)}">
+            <img src="${escapeHtml(img.dataUrl)}" alt="${escapeHtml(img.name)}" />
+            <button type="button" class="ai-preview-remove" data-ai-remove-img="${idx}" aria-label="הסר תמונה">✕</button>
+          </div>
+        `
+      )
+      .join("");
+  }
+
+  async function addAiImageFiles(fileList) {
+    const files = Array.from(fileList || []).filter((f) => f && f.type && f.type.startsWith("image/"));
+    if (files.length === 0) return;
+
+    const remaining = Math.max(0, 4 - state.aiSelectedImages.length);
+    if (remaining === 0) {
+      showToast("ניתן להעלות עד 4 תמונות לפענוח בבת אחת");
+      return;
+    }
+
+    for (const file of files.slice(0, remaining)) {
+      try {
+        const dataUrl = await compressImageToJpegDataUrl(file, 1400, 0.85);
+        state.aiSelectedImages.push({
+          name: file.name || `צילום ${state.aiSelectedImages.length + 1}`,
+          dataUrl,
+        });
+      } catch (err) {
+        console.error("Image compress failed:", err);
+        showToast("שגיאה בקריאת התמונה: " + err.message);
+      }
+    }
+    renderAiSelectedImagesPreview();
+    setAiImportStatus("idle", "");
+  }
+
+  function applyExtractedRecipeToForm(recipeObj) {
+    if (!recipeObj) return;
+    els.formTitle.value = recipeObj.title || "";
+    if (recipeObj.categoryId) els.formCategory.value = recipeObj.categoryId;
+    if (recipeObj.kashrut) els.formKashrut.value = recipeObj.kashrut;
+    els.formSubcategory.value = recipeObj.subcategory || "";
+    els.formPrepTime.value = recipeObj.prepTime || "";
+    els.formServings.value = recipeObj.servings || "";
+    els.formIngredients.value = Array.isArray(recipeObj.ingredients)
+      ? recipeObj.ingredients.join("\n")
+      : "";
+    els.formSteps.value = Array.isArray(recipeObj.steps)
+      ? recipeObj.steps.join("\n")
+      : "";
+    els.formNotes.value = recipeObj.notes || "";
+    // NOTE: Intentionally do NOT add extracted images to state.formUploadedImages
+  }
+
+  function renderAiMultiRecipePicker() {
+    if (!els.aiMultiRecipePicker) return;
+    if (state.aiExtractedRecipes.length <= 1) {
+      els.aiMultiRecipePicker.classList.add("hidden");
+      els.aiMultiRecipePicker.innerHTML = "";
+      return;
+    }
+
+    els.aiMultiRecipePicker.classList.remove("hidden");
+    const cardsHtml = state.aiExtractedRecipes
+      .map(
+        (rec, idx) => `
+          <button
+            type="button"
+            class="ai-multi-card ${idx === state.aiActiveRecipeIdx ? "active" : ""}"
+            data-ai-pick-idx="${idx}"
+          >
+            ${idx + 1}. ${escapeHtml(rec.title)} (${escapeHtml(rec.kashrut)})
+          </button>
+        `
+      )
+      .join("");
+
+    els.aiMultiRecipePicker.innerHTML = `
+      <div class="ai-multi-title">זוהו ${state.aiExtractedRecipes.length} מתכונים — לחץ על מתכון לטעינה בטופס (שמור כל אחד בנפרד):</div>
+      <div class="ai-multi-cards">${cardsHtml}</div>
+    `;
+  }
+
+  function handleExtractedRecipesResult(recipes, customSuccessMsg = "", sourceNote = "") {
+    const list = Array.isArray(recipes) ? recipes : [];
+    state.aiExtractedRecipes = list;
+    state.aiActiveRecipeIdx = 0;
+
+    if (list.length === 0) {
+      renderAiMultiRecipePicker();
+      const reason = sourceNote
+        ? `לא נמצא מתכון ברור (${sourceNote}).`
+        : "לא הצלחנו לחלץ מתכון מהקלט.";
+      setAiImportStatus(
+        "error",
+        `${reason} נסו להדביק טקסט ישירות או להעלות צילום מסך חד יותר.`,
+        state.aiActiveTab === "url" ? "text" : null,
+        state.aiActiveTab === "url" ? "עבור להדבקת טקסט" : ""
+      );
+      return;
+    }
+
+    applyExtractedRecipeToForm(list[0]);
+    renderAiMultiRecipePicker();
+
+    if (list.length === 1) {
+      setAiImportStatus(
+        "success",
+        customSuccessMsg || "המתכון מולא אוטומטית למטה ✓ בדקו את השדות ולחצו '💾 שמור מתכון'."
+      );
+    } else {
+      setAiImportStatus(
+        "success",
+        `זוהו ${list.length} מתכונים! המתכון הראשון כבר מולא למטה — לאחר שתשמור אותו תוכל לפתוח ולשמור גם את הבאים.`
+      );
+    }
+
+    if (els.formTitle) {
+      els.formTitle.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  function setAiButtonsBusy(busy) {
+    state.aiBusy = busy;
+    [els.runAiImageImportBtn, els.runAiUrlImportBtn, els.runAiTextImportBtn].forEach((btn) => {
+      if (btn) btn.disabled = busy;
+    });
+  }
+
+  function getAiAuthConfig() {
+    const importer = window.RecipeAiImporter;
+    const apiKey = importer ? importer.getApiKey() : "";
+    if (apiKey) {
+      return { apiKey, useServerProxy: false };
+    }
+    if (state.isLocalServer && state.hasServerGeminiKey) {
+      return { apiKey: "", useServerProxy: true };
+    }
+    return null;
+  }
+
+  function requireGeminiKeyOrPrompt() {
+    const auth = getAiAuthConfig();
+    if (!auth) {
+      if (els.aiKeyConfigBox) els.aiKeyConfigBox.classList.remove("hidden");
+      if (els.geminiApiKeyInput) els.geminiApiKeyInput.focus();
+      setAiImportStatus(
+        "error",
+        "כדי להשתמש בפענוח AI, הדביקו למעלה מפתח חינמי של Gemini API מ-Google AI Studio."
+      );
+      return null;
+    }
+    return auth;
+  }
+
+  async function runAiExtractionTask(loadingText, asyncFn) {
+    if (state.aiBusy) return;
+    setAiButtonsBusy(true);
+    setAiImportStatus("loading", loadingText);
+    try {
+      await asyncFn();
+    } catch (err) {
+      console.error("AI Import failed:", err);
+      const suggestAlt = state.aiActiveTab === "url" ? "text" : null;
+      setAiImportStatus(
+        "error",
+        err.message || "שגיאה בפענוח המתכון",
+        suggestAlt,
+        suggestAlt ? "נסה הדבקת טקסט / צילום מסך" : ""
+      );
+    } finally {
+      setAiButtonsBusy(false);
+    }
+  }
+
+  async function handleAiImageImport() {
+    if (state.aiSelectedImages.length === 0) {
+      setAiImportStatus("error", "נא לבחור או להדביק (Ctrl+V) לפחות תמונה אחת.");
+      return;
+    }
+    const auth = requireGeminiKeyOrPrompt();
+    if (!auth) return;
+
+    await runAiExtractionTask("⏳ Gemini מפענח את התמונה ומארגן מצרכים ושלבי הכנה...", async () => {
+      const res = await window.RecipeAiImporter.extractFromImages(
+        state.aiSelectedImages.map((img) => img.dataUrl),
+        auth.apiKey,
+        { useServerProxy: auth.useServerProxy }
+      );
+      handleExtractedRecipesResult(res.recipes, "", res.sourceNote);
+    });
+  }
+
+  async function handleAiUrlImport() {
+    let url = (els.aiUrlInput ? els.aiUrlInput.value : "").trim();
+    if (!url) {
+      setAiImportStatus("error", "נא להדביק קישור למתכון או לסרטון יוטיוב.");
+      return;
+    }
+    if (!/^https?:\/\//i.test(url)) {
+      url = "https://" + url;
+      if (els.aiUrlInput) els.aiUrlInput.value = url;
+    }
+
+    const importer = window.RecipeAiImporter;
+    const isYt = importer && importer.isYouTubeUrl(url);
+
+    await runAiExtractionTask("⏳ מושך את המתכון מהקישור...", async () => {
+      if (state.isLocalServer && !isYt) {
+        const localRes = await fetch("/api/import-url", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        });
+        const localData = await localRes.json().catch(() => ({}));
+
+        if (localRes.ok && localData.ok && localData.method === "json-ld" && localData.recipe && localData.isHebrew) {
+          handleExtractedRecipesResult(
+            [localData.recipe],
+            "המתכון נמשך ישירות מהאתר (בחינם וללא צורך בשימוש במכסת ה-AI) ✓"
+          );
+          return;
+        }
+
+        const auth = getAiAuthConfig();
+        if (localRes.ok && localData.ok && localData.pageTextFallback) {
+          if (!auth) {
+            if (els.aiKeyConfigBox) els.aiKeyConfigBox.classList.remove("hidden");
+            throw new Error(
+              localData.recipe && !localData.isHebrew
+                ? "המתכון באנגלית — הזינו מפתח Gemini חינמי כדי לתרגם ולמלא אוטומטית."
+                : "באתר זה אין תגית מתכון תקנית — הזינו מפתח Gemini חינמי כדי לחלץ אוטומטית מהטקסט."
+            );
+          }
+          setAiImportStatus("loading", "⏳ מתרגם ומארגן את המתכון מתוך הדף בעזרת Gemini...");
+          const textRes = await importer.extractFromText(
+            localData.pageTextFallback,
+            auth.apiKey,
+            localData.url || url,
+            { useServerProxy: auth.useServerProxy }
+          );
+          handleExtractedRecipesResult(textRes.recipes, "", textRes.sourceNote);
+          return;
+        }
+      }
+
+      const auth = requireGeminiKeyOrPrompt();
+      if (!auth) return;
+      setAiImportStatus(
+        "loading",
+        isYt ? "⏳ צופה בסרטון היוטיוב ומחלץ מתכון בעברית..." : "⏳ Gemini קורא את דף המתכון מהקישור..."
+      );
+      const res = await importer.extractFromUrl(url, auth.apiKey, {
+        useServerProxy: auth.useServerProxy,
+      });
+      handleExtractedRecipesResult(res.recipes, "", res.sourceNote);
+    });
+  }
+
+  async function handleAiTextImport() {
+    const rawText = (els.aiRawTextInput ? els.aiRawTextInput.value : "").trim();
+    if (!rawText) {
+      setAiImportStatus("error", "נא להדביק טקסט של מתכון בתיבה.");
+      return;
+    }
+    const auth = requireGeminiKeyOrPrompt();
+    if (!auth) return;
+
+    await runAiExtractionTask("⏳ Gemini מסדר את הטקסט למצרכים ושלבי הכנה...", async () => {
+      const res = await window.RecipeAiImporter.extractFromText(rawText, auth.apiKey, "", {
+        useServerProxy: auth.useServerProxy,
+      });
+      handleExtractedRecipesResult(res.recipes, "", res.sourceNote);
+    });
+  }
+
+  function resetAiImportPanel() {
+    state.aiSelectedImages = [];
+    state.aiExtractedRecipes = [];
+    state.aiActiveRecipeIdx = 0;
+    if (els.aiImageInput) els.aiImageInput.value = "";
+    if (els.aiUrlInput) els.aiUrlInput.value = "";
+    if (els.aiRawTextInput) els.aiRawTextInput.value = "";
+    renderAiSelectedImagesPreview();
+    renderAiMultiRecipePicker();
+    setAiImportStatus("idle", "");
+    setAiImportTab("image");
+    updateGeminiKeyUi();
+  }
+
   function openRecipeFormModal(recipeToEdit = null) {
     state.editingRecipeId = recipeToEdit ? recipeToEdit.id : null;
     els.uploadStatusText.textContent = "";
     els.formImageUpload.value = "";
+
+    if (els.aiImportPanel) {
+      els.aiImportPanel.classList.toggle("hidden", Boolean(recipeToEdit));
+      if (!recipeToEdit) {
+        resetAiImportPanel();
+      }
+    }
 
     if (recipeToEdit) {
       els.formModalTitle.textContent = `עריכת מתכון: ${recipeToEdit.title}`;
@@ -2166,6 +2589,7 @@
 
     renderFormUploadedImagesPills();
     els.recipeFormModal.classList.remove("hidden");
+    els.recipeFormModal.scrollTop = 0;
   }
 
   function closeRecipeFormModal() {
@@ -2439,6 +2863,42 @@
       const found = state.recipes.find((r) => String(r.id) === id);
       if (found) {
         openRecipeDetail(found.id);
+      }
+      return;
+    }
+
+    if (hash.startsWith("#import-recipe=")) {
+      const encoded = hash.slice("#import-recipe=".length);
+      try {
+        const jsonStr = decodeUtf8Base64Url(encoded);
+        const raw = JSON.parse(jsonStr);
+        history.replaceState(null, "", window.location.pathname + window.location.search);
+        openRecipeFormModal(null);
+        const normalized = window.RecipeAiImporter
+          ? window.RecipeAiImporter.normalizeExtractedRecipe(raw, "")
+          : raw;
+        applyExtractedRecipeToForm(normalized);
+        setAiImportStatus(
+          "success",
+          "המתכון יובא מתוסף הכרום ✓ בדקו את השדות ולחצו '💾 שמור מתכון'."
+        );
+      } catch (err) {
+        console.error("Failed parsing #import-recipe payload:", err);
+        showToast("לא ניתן היה לקרוא את המתכון מהקישור");
+      }
+      return;
+    }
+
+    if (hash.startsWith("#import-url=")) {
+      const rawUrl = decodeURIComponent(hash.slice("#import-url=".length));
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+      openRecipeFormModal(null);
+      setAiImportTab("url");
+      if (els.aiUrlInput) {
+        els.aiUrlInput.value = rawUrl;
+      }
+      if (rawUrl) {
+        handleAiUrlImport();
       }
     }
   }
@@ -3053,6 +3513,151 @@
       renderFormUploadedImagesPills();
     });
     els.recipeForm.addEventListener("submit", handleSaveRecipeForm);
+
+    // AI Smart Import Events
+    if (els.aiImportPanel) {
+      els.aiImportPanel.addEventListener("click", (e) => {
+        const tabBtn = e.target.closest("[data-ai-tab]");
+        if (tabBtn) {
+          setAiImportTab(tabBtn.dataset.aiTab);
+          return;
+        }
+        const rmImgBtn = e.target.closest("[data-ai-remove-img]");
+        if (rmImgBtn) {
+          const idx = parseInt(rmImgBtn.dataset.aiRemoveImg, 10);
+          state.aiSelectedImages.splice(idx, 1);
+          renderAiSelectedImagesPreview();
+          return;
+        }
+        const pickCard = e.target.closest("[data-ai-pick-idx]");
+        if (pickCard) {
+          const idx = parseInt(pickCard.dataset.aiPickIdx, 10);
+          if (state.aiExtractedRecipes[idx]) {
+            state.aiActiveRecipeIdx = idx;
+            applyExtractedRecipeToForm(state.aiExtractedRecipes[idx]);
+            renderAiMultiRecipePicker();
+            showToast(`המתכון "${state.aiExtractedRecipes[idx].title}" נטען לטופס ✓`);
+          }
+        }
+      });
+    }
+
+    if (els.aiKeyToggleBtn && els.aiKeyConfigBox) {
+      els.aiKeyToggleBtn.addEventListener("click", () => {
+        els.aiKeyConfigBox.classList.toggle("hidden");
+        if (!els.aiKeyConfigBox.classList.contains("hidden") && els.geminiApiKeyInput) {
+          els.geminiApiKeyInput.focus();
+        }
+      });
+    }
+
+    if (els.saveGeminiKeyBtn) {
+      els.saveGeminiKeyBtn.addEventListener("click", async () => {
+        const importer = window.RecipeAiImporter;
+        if (!importer) return;
+        const key = (els.geminiApiKeyInput ? els.geminiApiKeyInput.value : "").trim();
+        if (!key) {
+          showToast("נא להדביק מפתח Gemini API");
+          return;
+        }
+        els.saveGeminiKeyBtn.disabled = true;
+        els.saveGeminiKeyBtn.textContent = "בודק...";
+        try {
+          await importer.validateApiKey(key);
+          importer.setApiKey(key);
+          updateGeminiKeyUi();
+          if (els.aiKeyConfigBox) els.aiKeyConfigBox.classList.add("hidden");
+          setAiImportStatus("idle", "");
+          showToast("מפתח Gemini אומת ונשמר במכשיר ✓");
+        } catch (err) {
+          showToast("אימות מפתח Gemini נכשל: " + err.message);
+        } finally {
+          els.saveGeminiKeyBtn.disabled = false;
+          els.saveGeminiKeyBtn.textContent = "💾 שמור ובדוק";
+        }
+      });
+    }
+
+    if (els.clearGeminiKeyBtn) {
+      els.clearGeminiKeyBtn.addEventListener("click", () => {
+        if (window.RecipeAiImporter) {
+          window.RecipeAiImporter.setApiKey("");
+        }
+        if (els.geminiApiKeyInput) els.geminiApiKeyInput.value = "";
+        updateGeminiKeyUi();
+        showToast("מפתח Gemini הוסר מהמכשיר");
+      });
+    }
+
+    if (els.aiImageInput) {
+      els.aiImageInput.addEventListener("change", async (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+          await addAiImageFiles(e.target.files);
+          e.target.value = "";
+        }
+      });
+    }
+
+    if (els.aiDropzone) {
+      els.aiDropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        els.aiDropzone.classList.add("drag-over");
+      });
+      els.aiDropzone.addEventListener("dragleave", () => {
+        els.aiDropzone.classList.remove("drag-over");
+      });
+      els.aiDropzone.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        els.aiDropzone.classList.remove("drag-over");
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          await addAiImageFiles(e.dataTransfer.files);
+        }
+      });
+    }
+
+    if (els.runAiImageImportBtn) {
+      els.runAiImageImportBtn.addEventListener("click", handleAiImageImport);
+    }
+
+    if (els.runAiUrlImportBtn) {
+      els.runAiUrlImportBtn.addEventListener("click", handleAiUrlImport);
+    }
+
+    if (els.aiUrlInput) {
+      els.aiUrlInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          handleAiUrlImport();
+        }
+      });
+    }
+
+    if (els.runAiTextImportBtn) {
+      els.runAiTextImportBtn.addEventListener("click", handleAiTextImport);
+    }
+
+    document.addEventListener("paste", async (e) => {
+      if (
+        !els.recipeFormModal ||
+        els.recipeFormModal.classList.contains("hidden") ||
+        state.editingRecipeId
+      ) {
+        return;
+      }
+      const items = e.clipboardData && e.clipboardData.items ? Array.from(e.clipboardData.items) : [];
+      const imageFiles = items
+        .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+        .map((it) => it.getAsFile())
+        .filter(Boolean);
+      if (imageFiles.length > 0) {
+        e.preventDefault();
+        setAiImportTab("image");
+        await addAiImageFiles(imageFiles);
+        showToast("צילום המסך הודבק מהלוח ✓ לחץ '✨ פענח מתכון מהתמונה'");
+      }
+    });
+
+    window.addEventListener("hashchange", handleHashNavigation);
 
     // Global Keyboard Shortcuts
     window.addEventListener("keydown", (e) => {

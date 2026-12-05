@@ -482,6 +482,93 @@
         <button type="button" class="btn-icon-close" id="closeFormModalBtn" aria-label="סגור">✕</button>
       </div>
 
+      <!-- AI Smart Import Panel (shown only when adding a new recipe) -->
+      <section class="ai-import-panel" id="aiImportPanel" aria-label="ייבוא מתכון אוטומטי">
+        <div class="ai-panel-header">
+          <div class="ai-panel-title-wrap">
+            <span class="ai-panel-title">✨ ייבוא מתכון אוטומטי</span>
+            <span class="ai-panel-subtitle">מלא את הטופס בשנייה מתמונה, קישור או טקסט</span>
+          </div>
+          <button type="button" class="btn ai-key-btn" id="aiKeyToggleBtn" title="הגדרת מפתח Gemini API חינמי">
+            <span>🔑</span>
+            <span id="aiKeyToggleLabel">הגדר מפתח AI</span>
+          </button>
+        </div>
+
+        <div class="ai-key-config-box hidden" id="aiKeyConfigBox">
+          <div class="ai-key-info">
+            <span>הפק מפתח חינמי ב-Google AI Studio (נשמר רק במכשיר זה, ללא עלות):</span>
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">
+              לפתיחת Google AI Studio ↗
+            </a>
+          </div>
+          <div class="ai-key-input-row">
+            <input
+              type="password"
+              id="geminiApiKeyInput"
+              placeholder="הדבק כאן מפתח Gemini API (מתחיל ב-AIza...)"
+              autocomplete="off"
+              dir="ltr"
+            />
+            <button type="button" class="btn btn-primary btn-sm" id="saveGeminiKeyBtn">💾 שמור ובדוק</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="clearGeminiKeyBtn">🗑️ מחק</button>
+          </div>
+        </div>
+
+        <div class="ai-import-tabs" role="tablist" aria-label="שיטת ייבוא">
+          <button type="button" class="ai-tab-btn active" data-ai-tab="image" role="tab" aria-selected="true">
+            📷 מתמונה / צילום מסך
+          </button>
+          <button type="button" class="ai-tab-btn" data-ai-tab="url" role="tab" aria-selected="false">
+            🔗 מקישור (אתר / יוטיוב)
+          </button>
+          <button type="button" class="ai-tab-btn" data-ai-tab="text" role="tab" aria-selected="false">
+            📋 מהדבקת טקסט
+          </button>
+        </div>
+
+        <div class="ai-tab-body" id="aiTabImage">
+          <label class="ai-dropzone" id="aiDropzone" for="aiImageInput">
+            <input type="file" id="aiImageInput" accept="image/*" multiple class="sr-only-input" />
+            <div class="ai-dropzone-text">
+              <strong>לחץ לבחירת תמונה או גרור לכאן</strong>
+              <span>אפשר גם להדביק צילום מסך ישירות עם <kbd>Ctrl+V</kbd> (לפענוח בלבד — התמונה לא תתווסף למתכון)</span>
+            </div>
+          </label>
+          <div class="ai-preview-list hidden" id="aiSelectedImagesList"></div>
+          <div class="ai-action-row">
+            <button type="button" class="btn btn-primary" id="runAiImageImportBtn">✨ פענח מתכון מהתמונה</button>
+          </div>
+        </div>
+
+        <div class="ai-tab-body hidden" id="aiTabUrl">
+          <div class="ai-url-row">
+            <input
+              type="url"
+              id="aiUrlInput"
+              placeholder="https://... הדבק קישור (10 דקות, פודי, קרוטית, ניקי ב, YouTube)"
+              dir="ltr"
+            />
+            <button type="button" class="btn btn-primary" id="runAiUrlImportBtn">✨ משוך מתכון מהקישור</button>
+          </div>
+          <p class="ai-hint-line">קישור המקור יישמר אוטומטית בהערות המתכון כקישור לחיץ.</p>
+        </div>
+
+        <div class="ai-tab-body hidden" id="aiTabText">
+          <textarea
+            id="aiRawTextInput"
+            rows="4"
+            placeholder="הדבק כאן מתכון חופשי מהודעת וואטסאפ, פוסט בפייסבוק או באינסטגרם..."
+          ></textarea>
+          <div class="ai-action-row">
+            <button type="button" class="btn btn-primary" id="runAiTextImportBtn">✨ סדר לשדות מתכון</button>
+          </div>
+        </div>
+
+        <div class="ai-status-box hidden" id="aiImportStatus" aria-live="polite"></div>
+        <div class="ai-multi-picker hidden" id="aiMultiRecipePicker"></div>
+      </section>
+
       <form id="recipeForm" class="recipe-form">
         <input type="hidden" id="formRecipeId" value="" />
 
@@ -609,6 +696,7 @@
   <!-- Toast Notification Container -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
+  <script src="ai-importer.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

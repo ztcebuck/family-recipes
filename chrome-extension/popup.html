@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>שמירה לספר המתכונים המשפחתי</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="ext-header">
+    <div class="ext-brand">
+      <img src="icons/icon48.png" alt="" class="ext-logo" />
+      <div class="ext-brand-text">
+        <h1>ספר המתכונים</h1>
+        <span>שמירה מהירה בלחיצה</span>
+      </div>
+    </div>
+    <div class="ext-target-switch" role="group" aria-label="יעד השמירה">
+      <button type="button" class="target-btn active" id="targetLocalBtn" data-target="local" title="שמירה בשרת המקומי (localhost:8090)">
+        💻 מקומי
+      </button>
+      <button type="button" class="target-btn" id="targetCloudBtn" data-target="cloud" title="שמירה באתר בענן (GitHub Pages)">
+        🌐 ענן
+      </button>
+    </div>
+  </header>
+
+  <main class="ext-main">
+    <!-- Loading State -->
+    <section id="stateLoading" class="ext-state">
+      <div class="spinner"></div>
+      <p>סורק את המתכון בדף הנוכחי...</p>
+    </section>
+
+    <!-- Unsupported Tab State (chrome:// etc.) -->
+    <section id="stateUnsupported" class="ext-state hidden">
+      <div class="state-emoji">📖</div>
+      <p class="state-title">פתחו דף של מתכון</p>
+      <p class="state-desc">גילשו לכל מתכון (למשל 10 דקות, פודי, קרוטית, ניקי ב או יוטיוב) ולחצו שוב על סמל התוסף.</p>
+      <button type="button" class="btn btn-secondary" id="openBookDirectBtn">פתח את ספר המתכונים ↗</button>
+    </section>
+
+    <!-- No JSON-LD / AI Fallback State -->
+    <section id="stateNoRecipe" class="ext-state hidden">
+      <div class="state-emoji">✨</div>
+      <p class="state-title" id="noRecipeTitle">העברת קישור לפענוח חכם</p>
+      <p class="state-desc" id="noRecipeDesc">
+        בדף זה לא נמצאה תגית מתכון מובנית — לחצו למטה כדי לפתוח את האתר ולמשוך את המתכון אוטומטית מהקישור באמצעות Gemini.
+      </p>
+      <div class="url-pill" id="noRecipeUrlPill" dir="ltr"></div>
+      <button type="button" class="btn btn-primary" id="importUrlViaAiBtn">
+        ✨ ייבא מהקישור באתר
+      </button>
+    </section>
+
+    <!-- Found Recipe State -->
+    <section id="stateFound" class="ext-found hidden">
+      <div class="found-badge-row">
+        <span class="found-badge" id="foundStatsBadge">מתכון זוהה ✓</span>
+        <span class="lang-badge hidden" id="nonHebrewBadge">באנגלית — ניתן לתרגם ב-AI</span>
+      </div>
+
+      <div class="field">
+        <label for="extTitleInput">שם המתכון</label>
+        <input type="text" id="extTitleInput" />
+      </div>
+
+      <div class="field-row">
+        <div class="field">
+          <label for="extCategorySelect">קטגוריה</label>
+          <select id="extCategorySelect">
+            <option value="cakes">🎂 עוגות ועוגיות</option>
+            <option value="breads">🥖 לחמים ומאפים</option>
+            <option value="mains">🥩 עיקריות ובשרים</option>
+            <option value="salads">🥗 סלטים, רטבים ומטבלים</option>
+            <option value="desserts">🍨 קינוחים, מוסים וגלידות</option>
+            <option value="sides">🥔 תוספות</option>
+            <option value="pesach">🍷 מתכוני פסח</option>
+            <option value="fish">🐟 דגים</option>
+            <option value="dairy">🧀 חלבי</option>
+            <option value="starters">🥟 מנות ראשונות</option>
+            <option value="soups">🍲 מרקים</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="extKashrutSelect">כשרות</label>
+          <select id="extKashrutSelect">
+            <option value="פרווה">🌿 פרווה</option>
+            <option value="חלבי">🧀 חלבי</option>
+            <option value="בשרי">🥩 בשרי</option>
+          </select>
+        </div>
+      </div>
+
+      <details class="preview-details">
+        <summary>הצץ במצרכים ובשלבי ההכנה שזוהו</summary>
+        <div class="preview-lists">
+          <h4>מצרכים</h4>
+          <ul id="extIngredientsPreview"></ul>
+          <h4>שלבי הכנה</h4>
+          <ol id="extStepsPreview"></ol>
+        </div>
+      </details>
+
+      <div class="actions-stack" id="foundActionsBox">
+        <button type="button" class="btn btn-primary" id="saveDirectLocalBtn">
+          💾 שמור מיד באתר המקומי
+        </button>
+        <button type="button" class="btn btn-primary hidden" id="openCloudPrefilledBtn">
+          ✨ פתח באתר לשמירה
+        </button>
+        <button type="button" class="btn btn-secondary" id="openEditInSiteBtn">
+          ✏️ פתח לעריכה באתר
+        </button>
+        <button type="button" class="btn btn-ghost hidden" id="translateViaAiBtn">
+          🤖 פתח לתרגום וייבוא חכם (AI)
+        </button>
+      </div>
+
+      <div class="status-msg hidden" id="popupStatusMsg"></div>
+    </section>
+
+    <!-- Saved Success State -->
+    <section id="stateSaved" class="ext-state hidden">
+      <div class="state-emoji">🎉</div>
+      <p class="state-title">המתכון נשמר בספר המתכונים!</p>
+      <p class="state-desc" id="savedRecipeName"></p>
+      <div class="actions-stack">
+        <button type="button" class="btn btn-primary" id="openSavedRecipeBtn">📖 פתח את המתכון באתר</button>
+        <button type="button" class="btn btn-ghost" id="closePopupBtn">סגור</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>

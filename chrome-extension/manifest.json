@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "שמירה לספר המתכונים המשפחתי",
+  "version": "1.0.0",
+  "description": "שמירת מתכונים בלחיצה אחת מכל אתר מתכונים (10 דקות, פודי, קרוטית, ניקי ב, יוטיוב ועוד) ישירות לספר המתכונים המשפחתי.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://localhost:8090/*",
+    "http://127.0.0.1:8090/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "שמור מתכון לספר המשפחתי",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

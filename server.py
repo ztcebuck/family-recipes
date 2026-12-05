@@ -9,14 +9,20 @@ import argparse
 import base64
 import datetime
 import email.parser
+import html
+from html.parser import HTMLParser
+import ipaddress
 import json
 import mimetypes
 import os
 import re
+import socket
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import uuid
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
@@ -30,6 +36,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(BASE_DIR, "public")
 DATA_DIR = os.path.join(BASE_DIR, "data")
 RECIPES_JSON_PATH = os.path.join(DATA_DIR, "recipes.json")
+PUBLIC_RECIPES_JSON_PATH = os.path.join(PUBLIC_DIR, "data", "recipes.json")
 SAMPLE_JSON_PATH = os.path.join(DATA_DIR, "sample-recipes.json")
 UPLOADS_DIR = os.path.join(PUBLIC_DIR, "recipe-images", "uploads")
 
@@ -90,13 +97,16 @@ def load_recipes_data() -> dict:
 
 
 def save_recipes_data(data: dict) -> None:
-    """Saves recipe data to data/recipes.json atomically."""
+    """Saves recipe data to data/recipes.json and mirrors to public/data/recipes.json atomically."""
     os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(PUBLIC_RECIPES_JSON_PATH), exist_ok=True)
     data["updatedAt"] = now_iso()
-    temp_path = RECIPES_JSON_PATH + ".tmp"
-    with open(temp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(temp_path, RECIPES_JSON_PATH)
+    payload_str = json.dumps(data, ensure_ascii=False, indent=2)
+    for target_path in (RECIPES_JSON_PATH, PUBLIC_RECIPES_JSON_PATH):
+        temp_path = target_path + ".tmp"
+        with open(temp_path, "w", encoding="utf-8") as f:
+            f.write(payload_str)
+        os.replace(temp_path, target_path)
 
 
 def normalize_list_field(val) -> list:
@@ -130,6 +140,311 @@ def sanitize_filename(name: str) -> str:
     if not base or base in (".", ".."):
         base = "upload.jpg"
     return base
+
+
+HEBREW_CHAR_RE = re.compile(r"[\u0590-\u05FF]")
+
+
+def contains_hebrew(text: str) -> bool:
+    return bool(HEBREW_CHAR_RE.search(text or ""))
+
+
+def validate_public_http_url(raw_url: str) -> str:
+    url = str(raw_url or "").strip()
+    if not url:
+        raise ValueError("חסרה כתובת URL")
+    if not re.match(r"^https?://", url, re.IGNORECASE):
+        url = "https://" + url
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("כתובת URL לא תקינה")
+
+    hostname = parsed.hostname
+    if hostname.lower() in ("localhost", "localhost.localdomain"):
+        raise ValueError("לא ניתן לייבא מכתובות מקומיות")
+
+    try:
+        addr_infos = socket.getaddrinfo(hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
+    except socket.gaierror as exc:
+        raise ValueError(f"לא ניתן לאתר את האתר: {hostname}") from exc
+
+    for _, _, _, _, sockaddr in addr_infos:
+        ip_str = sockaddr[0]
+        ip_obj = ipaddress.ip_address(ip_str)
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_reserved
+            or ip_obj.is_multicast
+            or ip_obj.is_unspecified
+        ):
+            raise ValueError("גישה לכתובת פנימית חסומה מטעמי אבטחה")
+    return url
+
+
+class _RecipePageParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.json_ld_blocks = []
+        self._in_json_ld = False
+        self._json_ld_buf = []
+        self._skip_depth = 0
+        self._text_chunks = []
+        self.title = ""
+        self._in_title = False
+        self._title_buf = []
+
+    def handle_starttag(self, tag, attrs):
+        t = tag.lower()
+        attr_map = dict((k.lower(), (v or "")) for k, v in attrs)
+        if t == "script":
+            stype = attr_map.get("type", "").lower()
+            if "ld+json" in stype:
+                self._in_json_ld = True
+                self._json_ld_buf = []
+            else:
+                self._skip_depth += 1
+        elif t in ("style", "noscript", "svg"):
+            self._skip_depth += 1
+        elif t == "title":
+            self._in_title = True
+            self._title_buf = []
+        elif t in ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr"):
+            if self._skip_depth == 0:
+                self._text_chunks.append("\n")
+
+    def handle_endtag(self, tag):
+        t = tag.lower()
+        if t == "script":
+            if self._in_json_ld:
+                self.json_ld_blocks.append("".join(self._json_ld_buf))
+                self._in_json_ld = False
+                self._json_ld_buf = []
+            elif self._skip_depth > 0:
+                self._skip_depth -= 1
+        elif t in ("style", "noscript", "svg") and self._skip_depth > 0:
+            self._skip_depth -= 1
+        elif t == "title":
+            if self._in_title:
+                self.title = html.unescape("".join(self._title_buf)).strip()
+                self._in_title = False
+
+    def handle_data(self, data):
+        if self._in_json_ld:
+            self._json_ld_buf.append(data)
+        else:
+            if self._in_title:
+                self._title_buf.append(data)
+            if self._skip_depth == 0 and data:
+                self._text_chunks.append(data)
+
+    def get_visible_text(self, max_chars: int = 12000) -> str:
+        raw = html.unescape("".join(self._text_chunks))
+        lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in raw.splitlines()]
+        clean = "\n".join(ln for ln in lines if ln)
+        return clean[:max_chars]
+
+
+def _is_recipe_ld_type(type_val) -> bool:
+    if isinstance(type_val, str):
+        return type_val.lower().endswith("recipe") or type_val.lower() == "recipe"
+    if isinstance(type_val, list):
+        return any(_is_recipe_ld_type(x) for x in type_val)
+    return False
+
+
+def _find_recipe_json_ld(node):
+    if isinstance(node, dict):
+        if _is_recipe_ld_type(node.get("@type")):
+            return node
+        if "@graph" in node:
+            found = _find_recipe_json_ld(node["@graph"])
+            if found:
+                return found
+        for val in node.values():
+            if isinstance(val, (dict, list)):
+                found = _find_recipe_json_ld(val)
+                if found:
+                    return found
+    elif isinstance(node, list):
+        for item in node:
+            found = _find_recipe_json_ld(item)
+            if found:
+                return found
+    return None
+
+
+def parse_iso_duration_he(iso_str: str) -> str:
+    s = str(iso_str or "").strip()
+    if not s:
+        return ""
+    if not re.match(r"^P", s, re.IGNORECASE):
+        return html.unescape(s)
+    m = re.match(r"^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$", s, re.IGNORECASE)
+    if not m:
+        return s
+    days = int(m.group(1) or 0)
+    hours = int(m.group(2) or 0) + days * 24
+    mins = int(m.group(3) or 0)
+    parts = []
+    if hours == 1:
+        parts.append("שעה")
+    elif hours == 2:
+        parts.append("שעתיים")
+    elif hours > 2:
+        parts.append(f"{hours} שעות")
+    if mins == 1:
+        parts.append("דקה")
+    elif mins > 1:
+        parts.append(f"{mins} דקות")
+    return " ו-".join(parts) if len(parts) == 2 else (parts[0] if parts else "")
+
+
+def flatten_ld_instructions(instr) -> list:
+    steps = []
+    if not instr:
+        return steps
+    if isinstance(instr, str):
+        for ln in html.unescape(instr).splitlines():
+            clean = re.sub(r"^\d+[.)]\s*", "", ln.strip())
+            if clean:
+                steps.append(clean)
+        return steps
+    if isinstance(instr, list):
+        for item in instr:
+            if isinstance(item, str):
+                steps.extend(flatten_ld_instructions(item))
+            elif isinstance(item, dict):
+                itype = str(item.get("@type", "")).lower()
+                if "howtosection" in itype:
+                    sec_name = html.unescape(str(item.get("name", "")).strip())
+                    if sec_name:
+                        steps.append(f"{sec_name.rstrip(':')}:")
+                    steps.extend(flatten_ld_instructions(item.get("itemListElement")))
+                else:
+                    txt = item.get("text") or item.get("name") or ""
+                    steps.extend(flatten_ld_instructions(str(txt)))
+        return steps
+    if isinstance(instr, dict):
+        return flatten_ld_instructions(instr.get("itemListElement") or instr.get("text") or "")
+    return steps
+
+
+def guess_category_and_kashrut(title: str, ingredients: list, category_hints: str = "") -> tuple:
+    blob = " ".join([title or "", category_hints or "", " ".join(ingredients or [])])
+    lower_blob = blob.lower()
+
+    if re.search(r"בשר|בקר|עוף|פרגית|חזה עוף|שניצל|קציצות|כבש|הודו|אנטריקוט|כבד|נקניק|meat|chicken|beef|lamb|turkey", lower_blob):
+        kashrut = "בשרי"
+    elif re.search(r"חלב|שמנת|חמאה|גבינ|פרמז|מוצרלה|ריקוטה|קוטג|יוגורט|לבנה|מסרפונה|שמנת חמוצה|שמנת מתוקה|milk|butter|cream|cheese|yogurt", lower_blob):
+        kashrut = "חלבי"
+    else:
+        kashrut = "פרווה"
+
+    if re.search(r"פסח|מצה|מצות|קמח מצה|pesach|passover", lower_blob):
+        cat_id = "pesach"
+    elif re.search(r"דג|סלמון|דניס|מוסר|טונה|אמנון|בורי|לוקוס|fish|salmon", lower_blob):
+        cat_id = "fish"
+    elif re.search(r"מרק|soup", lower_blob):
+        cat_id = "soups"
+    elif re.search(r"סלט|רוטב|מטבל|טחינה|חומוס|ויניגרט|salad|dressing|dip", lower_blob):
+        cat_id = "salads"
+    elif re.search(r"לחם|חלה|פוקאצ|פיתה|פיצה|בורקס|בצק שמרים|מאפה|סמבוסק|bread|focaccia|pizza|buns|challah", lower_blob):
+        cat_id = "breads"
+    elif re.search(r"מוס|גלידה|פנקוטה|סופלה|טירמיסו|קינוח|מלבי|קרם ברולה|mousse|ice cream|dessert", lower_blob):
+        cat_id = "desserts"
+    elif re.search(r"תפוחי אדמה|אורז|קוסקוס|פירה|אנטיפסטי|תוספת|rice|potatoes|side dish", lower_blob):
+        cat_id = "sides"
+    elif re.search(r"לזניה|פסטה|קיש|פשטידה|שקשוקה|בלינצ|רביולי|pasta|quiche|lasagna", lower_blob) and kashrut == "חלבי":
+        cat_id = "dairy"
+    elif kashrut == "בשרי" or re.search(r"תבשיל|צלי|קדר|main course", lower_blob):
+        cat_id = "mains"
+    elif re.search(r"מנה ראשונה|מתאבן|סיגר|פסטל|קרפצ|appetizer|starter", lower_blob):
+        cat_id = "starters"
+    else:
+        cat_id = "cakes"
+
+    return cat_id, kashrut
+
+
+def extract_recipe_from_html(html_text: str, source_url: str) -> dict:
+    parser = _RecipePageParser()
+    parser.feed(html_text or "")
+    parser.close()
+    visible_text = parser.get_visible_text(12000)
+
+    recipe_ld = None
+    for block in parser.json_ld_blocks:
+        try:
+            parsed = json.loads(block.strip())
+        except Exception:
+            continue
+        found = _find_recipe_json_ld(parsed)
+        if found:
+            recipe_ld = found
+            break
+
+    if not recipe_ld:
+        return {
+            "method": "html-text",
+            "recipe": None,
+            "isHebrew": contains_hebrew(visible_text[:800]),
+            "pageTextFallback": visible_text,
+            "url": source_url,
+        }
+
+    title = html.unescape(str(recipe_ld.get("name") or parser.title or "")).strip()
+    raw_ing = recipe_ld.get("recipeIngredient") or []
+    if isinstance(raw_ing, str):
+        raw_ing = raw_ing.splitlines()
+    ingredients = [html.unescape(str(x)).strip() for x in raw_ing if str(x).strip()]
+    steps = flatten_ld_instructions(recipe_ld.get("recipeInstructions"))
+
+    raw_yield = recipe_ld.get("recipeYield")
+    if isinstance(raw_yield, list):
+        raw_yield = raw_yield[0] if raw_yield else ""
+    servings = html.unescape(str(raw_yield or "")).strip()
+
+    prep_time = parse_iso_duration_he(
+        recipe_ld.get("totalTime") or recipe_ld.get("cookTime") or recipe_ld.get("prepTime") or ""
+    )
+
+    cat_hint = recipe_ld.get("recipeCategory") or ""
+    if isinstance(cat_hint, list):
+        cat_hint = " ".join(str(x) for x in cat_hint)
+    cat_id, kashrut = guess_category_and_kashrut(title, ingredients, str(cat_hint))
+
+    combined_text = "\n".join([title] + ingredients + steps)
+    is_he = contains_hebrew(combined_text)
+
+    if not title or (not ingredients and not steps):
+        return {
+            "method": "html-text",
+            "recipe": None,
+            "isHebrew": contains_hebrew(visible_text[:800]),
+            "pageTextFallback": visible_text,
+            "url": source_url,
+        }
+
+    return {
+        "method": "json-ld",
+        "recipe": {
+            "title": title,
+            "categoryId": cat_id,
+            "category": CATEGORY_NAME_BY_ID.get(cat_id, "עוגות ועוגיות"),
+            "kashrut": kashrut,
+            "subcategory": "",
+            "prepTime": prep_time,
+            "servings": servings,
+            "ingredients": ingredients,
+            "steps": steps,
+            "notes": f"מקור המתכון: {source_url}",
+        },
+        "isHebrew": is_he,
+        "pageTextFallback": visible_text,
+        "url": source_url,
+    }
 
 
 class RecipeRequestHandler(SimpleHTTPRequestHandler):
@@ -199,7 +514,15 @@ class RecipeRequestHandler(SimpleHTTPRequestHandler):
             return self.send_json(data, 200)
 
         if route == "/api/health":
-            return self.send_json({"ok": True, "hasPil": HAS_PIL, "time": now_iso()}, 200)
+            return self.send_json(
+                {
+                    "ok": True,
+                    "hasPil": HAS_PIL,
+                    "hasServerGeminiKey": bool(os.environ.get("GEMINI_API_KEY")),
+                    "time": now_iso(),
+                },
+                200,
+            )
 
         return super().do_GET()
 
@@ -220,6 +543,12 @@ class RecipeRequestHandler(SimpleHTTPRequestHandler):
 
             if route == "/api/upload":
                 return self.handle_upload()
+
+            if route == "/api/import-url":
+                return self.handle_import_url()
+
+            if route == "/api/ai-extract":
+                return self.handle_ai_extract()
 
             return self.send_json({"ok": False, "error": f"Unknown endpoint: {route}"}, 404)
         except Exception as exc:
@@ -482,6 +811,94 @@ class RecipeRequestHandler(SimpleHTTPRequestHandler):
 
         web_url = f"/recipe-images/uploads/{safe_name}"
         return self.send_json({"ok": True, "imageUrl": web_url}, 201)
+
+    def handle_import_url(self):
+        body = self.read_json_body()
+        raw_url = str(body.get("url", "")).strip()
+        try:
+            clean_url = validate_public_http_url(raw_url)
+        except ValueError as exc:
+            return self.send_json({"ok": False, "error": str(exc)}, 400)
+
+        req = urllib.request.Request(
+            clean_url,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                ),
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "he-IL,he;q=0.9,en-US;q=0.8,en;q=0.7",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                final_url = resp.geturl() or clean_url
+                content_type = resp.headers.get("Content-Type", "")
+                raw_bytes = resp.read(2 * 1024 * 1024)
+        except urllib.error.HTTPError as exc:
+            return self.send_json(
+                {"ok": False, "error": f"האתר סירב לבקשה (HTTP {exc.code}) — נסו צילום מסך או הדבקת טקסט"},
+                502,
+            )
+        except Exception as exc:
+            return self.send_json(
+                {"ok": False, "error": f"לא ניתן לטעון את הקישור מהאתר ({exc})"},
+                502,
+            )
+
+        charset = "utf-8"
+        m_cs = re.search(r"charset=([a-zA-Z0-9_-]+)", content_type, re.IGNORECASE)
+        if m_cs:
+            charset = m_cs.group(1)
+        try:
+            html_text = raw_bytes.decode(charset, errors="replace")
+        except LookupError:
+            html_text = raw_bytes.decode("utf-8", errors="replace")
+
+        result = extract_recipe_from_html(html_text, final_url)
+        return self.send_json({"ok": True, **result}, 200)
+
+    def handle_ai_extract(self):
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            return self.send_json({"ok": False, "error": "מפתח GEMINI_API_KEY אינו מוגדר בשרת"}, 400)
+
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length > 10 * 1024 * 1024:
+            return self.send_json({"ok": False, "error": "הקלט גדול מדי (מעל 10MB)"}, 413)
+
+        body = self.read_json_body()
+        payload = body.get("payload")
+        if not isinstance(payload, dict):
+            return self.send_json({"ok": False, "error": "חסר payload תקין"}, 400)
+
+        payload["store"] = False
+        req_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            data=req_bytes,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                resp_bytes = resp.read()
+                resp_json = json.loads(resp_bytes.decode("utf-8"))
+                return self.send_json(resp_json, 200)
+        except urllib.error.HTTPError as exc:
+            err_raw = exc.read().decode("utf-8", errors="replace")
+            try:
+                err_json = json.loads(err_raw)
+                msg = (err_json.get("error") or {}).get("message") or f"HTTP {exc.code}"
+            except Exception:
+                msg = f"HTTP {exc.code}"
+            return self.send_json({"ok": False, "error": f"שגיאה מ-Gemini ({exc.code}): {msg}"}, exc.code)
+        except Exception as exc:
+            return self.send_json({"ok": False, "error": f"שגיאה בחיבור ל-Gemini: {exc}"}, 502)
 
 
 def main():
